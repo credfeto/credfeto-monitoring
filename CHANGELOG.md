@@ -22,7 +22,8 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - VictoriaLogs (v1.54.0) as the central log store: syslog on 514, HTTP API on 9428, Grafana datasource
 - mcp-victoriametrics and mcp-grafana MCP servers on LAN ports 8081 and 8082 for AI assistants (#45)
 - Restricted Funfair MCP server `mcp-victoriametrics-funfair` (port 8084, proxies only) via vmauth
-- TBD - to be finalized after review
+- Telegraf collects SMART disk health and wear data (`inputs.smart`, every 5 minutes); `client/Telegraf/install.sh` installs `smartmontools` and `nvme-cli` and a sudoers rule limited to `smartctl` and `nvme`
+- vmalert alerts `SmartDeviceUnhealthy` and `SmartDeviceWearHigh` for failing or heavily worn disks
 ### Fixed
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
@@ -35,6 +36,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - HostNotReporting could never fire: host:metrics_stale_seconds now uses tlast_over_time
 - mcp-grafana rejected every request (host not allowed); it now reads MCP_GRAFANA_ALLOWED_HOSTS
 - Funfair MCP host filter matched nothing: vmauth decoded the + in its regex as a space
+- The firewall sync script no longer word-splits changed file paths, so paths containing spaces are handled correctly
 ### Changed
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
 - The MCP servers use `:latest` images, and Watchtower (`WATCHTOWER_SCHEDULE`) keeps them up to date
