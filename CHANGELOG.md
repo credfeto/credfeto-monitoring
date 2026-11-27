@@ -22,6 +22,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - VictoriaLogs (v1.54.0) as the central log store: syslog on 514, HTTP API on 9428, Grafana datasource
 - mcp-victoriametrics and mcp-grafana MCP servers on LAN ports 8081 and 8082 for AI assistants (#45)
 - Restricted Funfair MCP server `mcp-victoriametrics-funfair` (port 8084, proxies only) via vmauth
+- TBD - to be finalized after review
 ### Fixed
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
