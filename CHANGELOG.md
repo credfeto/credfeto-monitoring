@@ -15,6 +15,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Host ingress and egress firewall (`firewall/configure`), in observation mode until enforce is set
 - MCP servers need a bearer token (401 without it); mcp-victorialogs v1.10.0 does not enforce it yet
 ### Added
+- NasDiskStatusAbnormal fires only on 4/5: hot spares and unused disks report 3 (not initialised)
 - VictoriaLogs no longer drops journald uploads in bursts (more parallel inserts, longer wait)
 - Grafana dashboard "OPNsense Network": WAN and per-VLAN traffic, latency, loss and pf states
 - `telegraf-snmp` polls the MikroTik switches and Synology NAS over SNMPv3, with dashboard and alerts
