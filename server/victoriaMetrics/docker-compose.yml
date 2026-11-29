@@ -53,6 +53,11 @@ services:
       # node, which reports the hostname "dns-server") share a syslog hostname.
       - --syslog.useRemoteIP.tcp=true
       - --syslog.useRemoteIP.udp=true
+      # Bursts of journald uploads from the whole fleet hit the default limit
+      # (2 x CPUs) and VictoriaLogs rejected them after waiting, so lines
+      # were lost. Allow more parallel inserts and a longer queue wait.
+      - --maxConcurrentInserts=32
+      - --insert.maxQueueDuration=2m
     <<: *hardened
     restart: always
 
