@@ -22,6 +22,13 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - VictoriaLogs (v1.54.0) as the central log store: syslog on 514, HTTP API on 9428, Grafana datasource
 - mcp-victoriametrics and mcp-grafana MCP servers on LAN ports 8081 and 8082 for AI assistants (#45)
 - Restricted Funfair MCP server `mcp-victoriametrics-funfair` (port 8084, proxies only) via vmauth
+- Telegraf collects SMART disk health and wear data (`inputs.smart`); installs `smartmontools`
+- Telegraf SMART collection runs every 5 minutes; `install.sh` also installs `nvme-cli`
+- Telegraf sudoers rule allows only the read-only `smartctl` queries it runs
+- vmalert alerts `SmartDeviceUnhealthy` and `SmartDeviceWearHigh` for failing or worn disks
+- vmalert `SmartDeviceNotReporting` warns when a disk stops sending SMART data
+- vmalert `SmartDataUnavailable` warns when a disk's SMART data cannot be read
+- vmalert `SmartHealthStale` warns when a listed disk returns no SMART health for 7 days
 ### Fixed
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
@@ -34,6 +41,8 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - HostNotReporting could never fire: host:metrics_stale_seconds now uses tlast_over_time
 - mcp-grafana rejected every request (host not allowed); it now reads MCP_GRAFANA_ALLOWED_HOSTS
 - Funfair MCP host filter matched nothing: vmauth decoded the + in its regex as a space
+- Firewall sync logs each changed file path on its own line, including paths with spaces
+- Client and server scripts print colour codes only to a terminal, not into piped output
 ### Changed
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
 - The MCP servers use `:latest` images, and Watchtower (`WATCHTOWER_SCHEDULE`) keeps them up to date
@@ -44,6 +53,8 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 ### Deployment Changes
 - The firewall starts in observation mode: check the unmatched logs, then enable enforcing in `.env`
 - Before updating, add the three MCP auth tokens to `.env`, then the Bearer header to every MCP client
+- On each monitored host re-run `client/Telegraf/install.sh` before `configure.sh`
+- Re-run `install.sh` after a host switches to sudo-rs (e.g. Ubuntu 26.04)
 
 <!--
 Releases that have at least been deployed to staging, BUT NOT necessarily released to live.  Changes should be moved from [Unreleased] into here as they are merged into the appropriate release branch
