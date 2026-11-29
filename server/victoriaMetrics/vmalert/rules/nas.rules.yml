@@ -37,10 +37,12 @@ groups:
             8 Parity checking, 9 Assembling, 10 Cancelling, 13 Data scrubbing, 14-20 deploying,
             cache or SHR changes, 21 Unknown).
 
-      # 1 Normal and 2 Initialized are healthy; 3 NotInitialized,
-      # 4 SystemPartitionFailed and 5 Crashed are not.
+      # 1 Normal and 2 Initialized are healthy. 3 NotInitialized is also what
+      # DSM reports for hot spares and unused bays' disks (no system
+      # partition), so it is not a fault; only 4 SystemPartitionFailed and
+      # 5 Crashed are.
       - alert: NasDiskStatusAbnormal
-        expr: snmp_synology_disk_status != 1 and snmp_synology_disk_status != 2
+        expr: snmp_synology_disk_status >= 4
         for: 5m
         labels:
           severity: critical
@@ -48,7 +50,7 @@ groups:
           summary: "Disk {{ $labels.disk_id }} on {{ $labels.host }} is not Normal"
           description: >-
             {{ $labels.disk_id }} ({{ $labels.disk_model }}) on {{ $labels.host }} reports disk status
-            {{ $value }} (3 Not initialized, 4 System partition failed, 5 Crashed).
+            {{ $value }} (4 System partition failed, 5 Crashed).
 
       - alert: NasDiskTemperatureHigh
         expr: snmp_synology_disk_temperature > 50
