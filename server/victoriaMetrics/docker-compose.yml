@@ -104,6 +104,27 @@ services:
     <<: *hardened
     restart: always
 
+  # Polls the MikroTik switches and the Synology NAS boxes over SNMPv3 and
+  # writes straight to VictoriaMetrics (see README.md, "SNMP: switches and
+  # NAS"). The image's entrypoint drops root with setpriv, which needs
+  # capabilities the hardened anchor removes, so it starts as telegraf.
+  telegraf-snmp:
+    image: telegraf:1.40.4
+    container_name: telegraf-snmp
+    depends_on:
+      - victoriametrics
+    user: telegraf
+    volumes:
+      - ./telegraf-snmp/snmp.conf:/etc/telegraf/snmp.conf:ro
+    environment:
+      SNMP_V3_USER: ${SNMP_V3_USER:?set SNMP_V3_USER in .env}
+      SNMP_V3_AUTH_PASSWORD: ${SNMP_V3_AUTH_PASSWORD:?set SNMP_V3_AUTH_PASSWORD in .env}
+      SNMP_V3_PRIV_PASSWORD: ${SNMP_V3_PRIV_PASSWORD:?set SNMP_V3_PRIV_PASSWORD in .env}
+    command:
+      - --config=/etc/telegraf/snmp.conf
+    <<: *hardened
+    restart: always
+
   mcp-victoriametrics:
     image: ghcr.io/victoriametrics/mcp-victoriametrics:latest
     container_name: mcp-victoriametrics

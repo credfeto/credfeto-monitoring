@@ -1,0 +1,22 @@
+---
+groups:
+  - name: mikrotik
+    interval: 1m
+    rules:
+      # The MikroTik switches, polled by telegraf-snmp. RouterOS 7 reports the
+      # CPU temperature in the gauge table (sensor cpu-temperature, unit 1 =
+      # degrees C); RouterOS 6 as the mtxrHlProcessorTemperature scalar. The
+      # gauge is used where a switch has both.
+      - alert: MikrotikCpuTemperatureHigh
+        expr: |
+          (
+            max by (host) (snmp_mikrotik_gauge_value{sensor="cpu-temperature", unit="1"})
+              or
+            max by (host) (snmp_mikrotik_cpu_temperature)
+          ) > 70
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "CPU on {{ $labels.host }} is above 70 C"
+          description: "The CPU on {{ $labels.host }} has been above 70 C for 10 minutes: {{ $value }} C."

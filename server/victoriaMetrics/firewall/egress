@@ -58,6 +58,16 @@ DNS = [f"192.168.42.10{n}" for n in range(1, 7)] + [
 ]
 # NTP: the router.
 NTP = ["192.168.160.1"]
+# SNMP (telegraf-snmp): the four MikroTik switches and the two Synology NAS
+# boxes.
+SNMP_TARGETS = [
+    "192.168.10.2",
+    "192.168.10.3",
+    "192.168.10.4",
+    "192.168.10.5",
+    "192.168.220.17",
+    "192.168.220.18",
+]
 # GitHub Pages / raw content (Fastly).
 FASTLY = ["185.199.108.0/22", "2606:50c0::/32"]
 
@@ -306,6 +316,7 @@ def render(sets, enforce):
     ]
     container_allows = addr_rules(DNS, dns)
     container_allows += addr_rules(PROXIES, "tcp dport 443")
+    container_allows += addr_rules(SNMP_TARGETS, "udp dport 161")
     container_allows += set_rules(CONTAINER_HTTPS_SETS, sets, "tcp dport 443")
     out += chain(
         "docker_fwd",

@@ -1,0 +1,73 @@
+---
+groups:
+  - name: nas
+    interval: 1m
+    rules:
+      # The Synology NAS boxes (nas-01, nas-02), polled by telegraf-snmp. They
+      # are powered off on a schedule, so every rule here compares a value the
+      # NAS has just reported and none alerts on missing data: while a NAS is
+      # off its series go stale, the rules match nothing and any firing alert
+      # resolves. Status codes are SYNOLOGY-RAID-MIB / SYNOLOGY-DISK-MIB.
+
+      # 11 Degrade or 12 Crashed: the pool has lost redundancy or data.
+      - alert: NasRaidDegraded
+        expr: snmp_synology_raid_status == 11 or snmp_synology_raid_status == 12
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Storage pool {{ $labels.raid_name }} on {{ $labels.host }} is degraded or crashed"
+          description: "{{ $labels.raid_name }} on {{ $labels.host }} reports RAID status {{ $value }} (11 Degrade, 12 Crashed)."
+
+      # Any other state but 1 Normal: repairing, migrating, expanding, syncing,
+      # parity checking, data scrubbing and so on. A scheduled scrub or a
+      # rebuild raises this too, and it clears when the pool is Normal again.
+      - alert: NasRaidNotNormal
+        expr: |
+          snmp_synology_raid_status != 1
+            unless (snmp_synology_raid_status == 11 or snmp_synology_raid_status == 12)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Storage pool {{ $labels.raid_name }} on {{ $labels.host }} is not Normal"
+          description: >-
+            {{ $labels.raid_name }} on {{ $labels.host }} reports RAID status {{ $value }}
+            (2 Repairing, 3 Migrating, 4 Expanding, 5 Deleting, 6 Creating, 7 Syncing,
+            8 Parity checking, 9 Assembling, 10 Cancelling, 13 Data scrubbing, 14-20 deploying,
+            cache or SHR changes, 21 Unknown).
+
+      # 1 Normal and 2 Initialized are healthy; 3 NotInitialized,
+      # 4 SystemPartitionFailed and 5 Crashed are not.
+      - alert: NasDiskStatusAbnormal
+        expr: snmp_synology_disk_status != 1 and snmp_synology_disk_status != 2
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.disk_id }} on {{ $labels.host }} is not Normal"
+          description: >-
+            {{ $labels.disk_id }} ({{ $labels.disk_model }}) on {{ $labels.host }} reports disk status
+            {{ $value }} (3 Not initialized, 4 System partition failed, 5 Crashed).
+
+      - alert: NasDiskTemperatureHigh
+        expr: snmp_synology_disk_temperature > 50
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.disk_id }} on {{ $labels.host }} is above 50 C"
+          description: "{{ $labels.disk_id }} ({{ $labels.disk_model }}) on {{ $labels.host }} has been above 50 C for 10 minutes: {{ $value }} C."
+
+      # HOST-RESOURCES-MIB hrStorage, only the /volumeN rows (snmp.conf keeps
+      # no others). The same 85% as DiskSpaceLow.
+      - alert: NasVolumeSpaceLow
+        expr: |
+          100 * snmp_storage_used / snmp_storage_size > 85
+            and snmp_storage_size > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Volume {{ $labels.storage }} on {{ $labels.host }} is over 85% full"
+          description: "{{ $labels.storage }} on {{ $labels.host }} is {{ $value | printf \"%.1f\" }}% full."
