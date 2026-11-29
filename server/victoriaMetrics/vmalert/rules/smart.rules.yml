@@ -103,10 +103,14 @@ groups:
       # smartctl reports the disk awake, so higher bits (SMART query or
       # health failures) rarely reach this metric; health comes from
       # health_ok instead.
-      # last_over_time keeps only the newest poll of each series, and
-      # min by (host, device) only combines series of the same disk, so the
-      # newest poll decides: the alert is pending from the first poll that
-      # exits 1 and resolves at the first poll that exits otherwise. If the
+      # last_over_time keeps only the newest poll of each series, but an
+      # awake exit-0 point carries model and serial_no while an exit-1 point
+      # does not, so one disk can have two series and min by (host, device)
+      # takes the lower: an older exit-0 series still inside the 15m lookback
+      # holds the result at 0. The alert is pending only once no exit-0 poll
+      # from that disk is left in the 15m window (up to 15m after the first
+      # poll that exits 1), then waits out for: 30m, and resolves at the
+      # first poll that exits otherwise. If the
       # scan itself is refused, no device is listed and no exit_status
       # arrives, so this rule cannot fire; SmartDeviceNotReporting covers
       # that only for a disk seen in the last 24h, and a host whose scan
