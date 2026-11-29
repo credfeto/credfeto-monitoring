@@ -23,6 +23,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - mcp-victoriametrics and mcp-grafana MCP servers on LAN ports 8081 and 8082 for AI assistants (#45)
 - Restricted Funfair MCP server `mcp-victoriametrics-funfair` (port 8084, proxies only) via vmauth
 ### Fixed
+- `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
 - `firewall/configure` takes a lock, so the sync timer and `./update` cannot run it at the same time
 - DiskWillFillWithin24Hours misfired after reboots; it now ignores `mode` and needs 6h of history

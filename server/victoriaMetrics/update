@@ -46,6 +46,10 @@ main() {
     # `up -d` keeps the stale config. Recreate it so config changes apply.
     info "Recreating alertmanager to pick up its config file..."
     sudo docker compose up -d --force-recreate --no-deps alertmanager
+    # vmauth/funfair.yml is a single-file bind mount too, and vmauth only reads
+    # it at start-up: recreate it so a changed host filter applies straight away.
+    info "Recreating vmauth-funfair to pick up its config file..."
+    sudo docker compose up -d --force-recreate --no-deps vmauth-funfair
     # vmalert only reads its rule files at start-up or on SIGHUP, so rule
     # changes pulled above would otherwise wait for the next container restart.
     info "Reloading vmalert rules..."
