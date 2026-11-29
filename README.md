@@ -23,7 +23,7 @@ This repo hosts the infrastructure for a small self-hosted monitoring stack: a V
 
 ```sh
 cd server/victoriaMetrics
-cp .env.example .env # first-time setup: set GF_SECURITY_ADMIN_PASSWORD
+cp .env.example .env # first-time setup: set GF_SECURITY_ADMIN_PASSWORD and SNMP_V3_*
 echo "<webhook url>" > alertmanager/webhook_url # first-time setup: chat webhook for alert notifications
 ./install # creates the data volumes and starts the stack
 ./update # pulls the latest images and restarts the stack
@@ -33,7 +33,30 @@ echo "<webhook url>" > alertmanager/webhook_url # first-time setup: chat webhook
 
 [VictoriaLogs][victorialogs] stores logs for the whole network. It accepts syslog (RFC 3164 and RFC 5424) on port `514` TCP and UDP, so OPNsense, the MikroTik switches, the Zyxel APs, the Technitium Log Exporter app and journald forwarders can all send to it, and its HTTP API (including the native and Loki/Elasticsearch-compatible ingestion endpoints) is on port `9428`. Data lives in the `victoria-logs-data` volume (`/data/victoria-logs`); retention is `VICTORIALOGS_RETENTION` in `.env` (default `30d`). Grafana gets a provisioned `VictoriaLogs` datasource (plugin `victoriametrics-logs-datasource`). Like VictoriaMetrics, VictoriaLogs has no authentication, so keep ports `514` and `9428` LAN-only. After upgrading an existing install, run `./install` once (it is idempotent) to create the new data volume.
 
-Grafana is available on port `3000` once the stack is running. Its VictoriaMetrics datasource and dashboards (host overview, Docker containers) are provisioned automatically from `server/victoriaMetrics/grafana/provisioning/`; no manual configuration is required.
+Grafana is available on port `3000` once the stack is running. Its VictoriaMetrics datasource and dashboards (host overview, Docker containers, switches and NAS) are provisioned automatically from `server/victoriaMetrics/grafana/provisioning/`; no manual configuration is required.
+
+### SNMP: switches and NAS
+
+The switches and the NAS boxes cannot run a Telegraf agent, so `telegraf-snmp` (Telegraf in the stack, configured by `server/victoriaMetrics/telegraf-snmp/snmp.conf`) polls them over SNMPv3 every 60 seconds and writes straight to VictoriaMetrics. Each device's metrics carry its name in the `host` tag:
+
+| `host`             | Device                    | Address          |
+|--------------------|---------------------------|------------------|
+| `mikrotik-bedroom` | MikroTik switch, bedroom  | `192.168.10.5`   |
+| `mikrotik-office`  | MikroTik switch, office   | `192.168.10.4`   |
+| `mikrotik-stairs2` | MikroTik switch, stairs 2 | `192.168.10.3`   |
+| `mikrotik-stairs1` | MikroTik switch, stairs 1 | `192.168.10.2`   |
+| `nas-01`           | Synology NAS              | `192.168.220.17` |
+| `nas-02`           | Synology NAS              | `192.168.220.18` |
+
+What is polled, and why:
+
+- every device: uptime and `sysName`, and per interface (tagged `if_name` and `if_alias`) the 64-bit traffic counters, link speed, operational status, errors and discards, for traffic and port health (`snmp_uptime`, `snmp_interface_*`)
+- MikroTik: CPU and board temperature, from the RouterOS 7 gauge table (`snmp_mikrotik_gauge_value`, by `sensor`) or the RouterOS 6 scalars (`snmp_mikrotik_cpu_temperature`, `snmp_mikrotik_board_temperature`), and PoE status, voltage, current and power per PoE port (`snmp_mikrotik_poe_*`), to catch overheating switches and overloaded PoE ports
+- Synology: system status and temperature, power and fan status (`snmp_synology_*`), per-disk status, temperature, health, bad sectors and remaining life (`snmp_synology_disk_*`), the SMART attributes DSM reports (`snmp_synology_smart_*`), storage pool (RAID) status and size (`snmp_synology_raid_*`), and volume size and use from HOST-RESOURCES `hrStorage`, `/volumeN` rows only (`snmp_storage_*`), so a failing disk, a degraded pool or a full volume raises an alert
+
+Every OID in `snmp.conf` is numeric, so the image needs no MIB files. The devices accept only SNMPv3 with authentication and privacy (SHA and AES): set `SNMP_V3_USER`, `SNMP_V3_AUTH_PASSWORD` and `SNMP_V3_PRIV_PASSWORD` in `.env` to the credentials configured on them; `docker compose` refuses to start the stack while any of them is unset. The NAS boxes are powered off most of the week, so a short timeout keeps a poll of a missing device to about 24 seconds, and the other devices are polled in parallel and never wait for it; `telegraf-snmp` logs a timeout for each missing device every minute, which is expected. The `Switches & NAS` Grafana dashboard shows each switch's trunk ports first (interface names matching the `Trunk ports` regex on the dashboard, `sfp.*|qsfp.*|bond.*|combo.*` by default), then its other ports, followed by the NAS disks, pools, volumes and network traffic.
+
+To add a device, add its address to the matching `[[inputs.snmp]]` `agents` list and to the `processors.enum` host mapping in `snmp.conf`, and to `SNMP_TARGETS` in `firewall/egress`. `./update` recreates `telegraf-snmp`, so a changed `snmp.conf` applies straight away.
 
 ### Alerting
 
@@ -56,6 +79,13 @@ The starting rule set covers:
 - a disk whose SMART data cannot be read because `sudo` or `smartctl` refuses the query or `smartctl` cannot work out the device type, for example a USB disk behind an unsupported USB bridge (`SmartDataUnavailable`); such a disk can be skipped with `excludes = ["/dev/sdX"]` in the `[[inputs.smart]]` section of `client/Telegraf/telegraf.conf`, which raises `SmartDeviceNotReporting` once for that disk for up to 24 hours
 - a disk listed for at least 7 days that has returned no SMART health result in that time, because `smartctl` cannot open it or it has been asleep that long (`SmartHealthStale`); silence it, or skip the disk with `excludes`, if it is expected to sleep for more than 7 days
 - an SSD or NVMe drive nearing the end of its rated wear (`SmartDeviceWearHigh`)
+- a NAS storage pool that is degraded or crashed (`NasRaidDegraded`, critical), or in any other state but Normal, such as rebuilding or a scheduled data scrub (`NasRaidNotNormal`, warning)
+- a NAS disk whose status is neither Normal nor Initialized (`NasDiskStatusAbnormal`)
+- a NAS disk above 50 C for 10 minutes (`NasDiskTemperatureHigh`)
+- a NAS volume over 85% full (`NasVolumeSpaceLow`)
+- a MikroTik switch CPU above 70 C for 10 minutes (`MikrotikCpuTemperatureHigh`)
+
+The NAS rules only look at values a NAS has just reported: a NAS that is powered off raises no alert, and an alert that was firing resolves while it is off.
 
 Firing alerts do not yet surface inside Grafana; that is tracked separately in [#20][alerting-in-grafana].
 
@@ -127,7 +157,7 @@ It is reached from outside through the reverse proxies: the firewall lets only t
 |--------------------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `mon_ingress` (nftables)             | LAN -> published ports      | syslog (514) and the VictoriaLogs ingest (9428) from the internal networks; Grafana (3000), metrics ingest (8428) and the MCP servers (8081-8083) from the reverse proxies only                                            |
 | `host_out` (nftables `mon_egress`)   | host -> anywhere            | DNS to the fleet's DNS servers, NTP to the router, HTTPS to the proxies (Docker Hub mirror, pacman cache, metrics and log shipping), GitHub, ghcr.io, Docker Hub, Cloudflare, chaotic-aur, pkgstats and the Arch WKD, ICMP |
-| `docker_fwd` (nftables `mon_egress`) | containers -> outside world | DNS, HTTPS to the proxies, Discord (Alertmanager), grafana.com (Grafana), Docker Hub and ghcr.io (Watchtower)                                                                                                              |
+| `docker_fwd` (nftables `mon_egress`) | containers -> outside world | DNS, HTTPS to the proxies, Discord (Alertmanager), grafana.com (Grafana), Docker Hub and ghcr.io (Watchtower), SNMP (UDP 161) to the switches and NAS boxes (telegraf-snmp)                                                |
 
 SSH to the host is left to the host's base configuration.
 
