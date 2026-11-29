@@ -17,6 +17,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 ### Added
 - Grafana dashboard "OPNsense Network": WAN and per-VLAN traffic, latency, loss and pf states
 - `telegraf-snmp` polls the MikroTik switches and Synology NAS over SNMPv3, with dashboard and alerts
+- VictoriaMetrics lists the homeassistant and telegraf databases, for HA's InfluxDB integration
 - Alertmanager also sends every alert to a second receiver, the Familiar agent webhook
 - Firewall auto-sync timer on the monitoring host, and a daily workflow refreshing egress range files
 - VictoriaLogs records each syslog sender's address as `remote_ip`, to tell same-named senders apart

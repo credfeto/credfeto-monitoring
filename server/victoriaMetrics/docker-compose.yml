@@ -30,6 +30,9 @@ services:
     command:
       - --storageDataPath=/storage
       - --retentionPeriod=12
+      # Home Assistant's InfluxDB integration only accepts a database that
+      # SHOW DATABASES lists; VictoriaMetrics lists none unless named here.
+      - --influx.databaseNames=homeassistant,telegraf
     restart: always
 
   victorialogs:
