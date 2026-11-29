@@ -15,6 +15,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Host ingress and egress firewall (`firewall/configure`), in observation mode until enforce is set
 - MCP servers need a bearer token (401 without it); mcp-victorialogs v1.10.0 does not enforce it yet
 ### Added
+- Grafana dashboard "OPNsense Network": WAN and per-VLAN traffic, latency, loss and pf states
 - Alertmanager also sends every alert to a second receiver, the Familiar agent webhook
 - Firewall auto-sync timer on the monitoring host, and a daily workflow refreshing egress range files
 - VictoriaLogs records each syslog sender's address as `remote_ip`, to tell same-named senders apart
