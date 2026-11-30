@@ -31,7 +31,9 @@ groups:
           description: "Based on the trend over the last 6 hours, {{ $labels.path }} on {{ $labels.host }} is predicted to reach 100% used within 24 hours."
 
       - alert: SustainedHighCpuUsage
-        expr: (100 - cpu_usage_idle{cpu="cpu-total"}) > 90
+        # Build machines (development, dev-upgrader-*) run CPU-bound .NET
+        # builds for long stretches by design, so they are left out.
+        expr: (100 - cpu_usage_idle{cpu="cpu-total",host!~"development\\.lan|dev-upgrader-[0-9]+\\.lan"}) > 90
         for: 15m
         labels:
           severity: warning

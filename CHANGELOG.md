@@ -49,6 +49,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Firewall sync logs each changed file path on its own line, including paths with spaces
 - Client and server scripts print colour codes only to a terminal, not into piped output
 ### Changed
+- SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
 - The MCP servers use `:latest` images, and Watchtower (`WATCHTOWER_SCHEDULE`) keeps them up to date
 - The host egress firewall is one nftables table (`inet mon_egress`) instead of firewalld policies
