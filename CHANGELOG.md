@@ -37,6 +37,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - vmalert `SmartHealthStale` warns when a listed disk returns no SMART health for 7 days
 - CI: PR workflow validates vmalert alert rules with `vmalert -dryRun`
 - Zyxel AP `init_user_aware` debug lines are dropped before VictoriaLogs stores them (syslog-drop)
+- Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
 ### Fixed
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail

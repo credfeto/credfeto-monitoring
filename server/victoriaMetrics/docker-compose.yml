@@ -96,6 +96,29 @@ services:
     <<: *hardened
     restart: always
 
+  # Records metrics from log lines (the Zyxel APs' stats; see README.md,
+  # "Zyxel access points"). vmalert has a single datasource, so the LogsQL
+  # rules (type vlogs) run in an instance of their own that queries
+  # VictoriaLogs and writes the results to VictoriaMetrics; the alerts on those
+  # metrics stay in vmalert. Not published: nothing outside needs its UI.
+  vmalert-logs:
+    image: victoriametrics/vmalert:v1.111.0
+    container_name: vmalert-logs
+    depends_on:
+      - victorialogs
+      - victoriametrics
+      - alertmanager
+    volumes:
+      - ./vmalert/logs-rules:/etc/vmalert/logs-rules:ro
+    command:
+      - --datasource.url=http://victorialogs:9428
+      - --remoteWrite.url=http://victoriametrics:8428
+      - --notifier.url=http://alertmanager:9093
+      - --rule=/etc/vmalert/logs-rules/*.yml
+      - --rule.defaultRuleType=vlogs
+    <<: *hardened
+    restart: always
+
   alertmanager:
     image: prom/alertmanager:v0.34.0
     container_name: alertmanager

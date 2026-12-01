@@ -1,0 +1,100 @@
+---
+# Zyxel AP metrics, recorded from the stats lines the APs send to VictoriaLogs
+# over syslog: they are Nebula cloud-managed, with no SNMP and no metrics
+# endpoint. vmalert-logs (datasource VictoriaLogs) evaluates these every
+# minute over the last minute's lines and writes the results to
+# VictoriaMetrics; the alerts on them are in ../rules/zyxel.rules.yml. See
+# README.md, "Zyxel access points".
+#
+# Each rule keeps the AP's newest line in the window (last 1 by (_time)) and
+# labels the series ap (the hostname without "Zyxel-"); vmalert adds a
+# stats_result label naming the stats result. The lines look like:
+#   msg="cpu:6,memory:46,sessions:46,uptime:20:54:40" note="SYSTEM STATUS"
+#   msg="interface_name:wlan-2-1,status:Up,...,TxB/s:N,RxB/s:N"
+#   msg="interface_name:PORT1,status:2500M/Full,...,UpTime:h:m:s"
+# The uptime pattern also accepts a day count in front of h:m:s ("1:02:03:04",
+# "1 day 02:03:04"), in case the format changes past 24 hours.
+groups:
+  - name: zyxel-ap
+    type: vlogs
+    interval: 1m
+    rules:
+      - record: zyxel_ap_cpu_percent
+        expr: >-
+          hostname:~"^Zyxel-" "SYSTEM STATUS"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "msg=\"cpu:(?P<cpu>[0-9]+),"
+          | last 1 by (_time) partition by (ap)
+          | stats by (ap) max(cpu) as cpu_percent
+      - record: zyxel_ap_memory_percent
+        expr: >-
+          hostname:~"^Zyxel-" "SYSTEM STATUS"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp ",memory:(?P<memory>[0-9]+),"
+          | last 1 by (_time) partition by (ap)
+          | stats by (ap) max(memory) as memory_percent
+      - record: zyxel_ap_sessions
+        expr: >-
+          hostname:~"^Zyxel-" "SYSTEM STATUS"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp ",sessions:(?P<sessions>[0-9]+),"
+          | last 1 by (_time) partition by (ap)
+          | stats by (ap) max(sessions) as sessions
+      - record: zyxel_ap_uptime_seconds
+        expr: >-
+          hostname:~"^Zyxel-" "SYSTEM STATUS"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp ",uptime:(?:(?P<days>[0-9]+)[^0-9]+)?(?P<hours>[0-9]+):(?P<minutes>[0-9]+):(?P<seconds>[0-9]+)\""
+          | last 1 by (_time) partition by (ap)
+          | math (days default 0) * 86400 + hours * 3600 + minutes * 60 + seconds as uptime
+          | stats by (ap) max(uptime) as uptime_seconds
+      # Unix time of each AP's newest stats line in the last hour. The alert
+      # rules turn it into zyxel_ap_last_report_seconds (its age), which keeps
+      # growing after an AP goes silent: this series stops an hour later.
+      - record: zyxel_ap_last_report_timestamp_seconds
+        expr: >-
+          _time:1h hostname:~"^Zyxel-" "SYSTEM STATUS"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | math _time / 1e9 as ts
+          | stats by (ap) max(ts) as last_report_timestamp_seconds
+      - record: zyxel_ap_wlan_up
+        expr: >-
+          hostname:~"^Zyxel-" "INTERFACE STATISTICS" ~"interface_name:wlan-"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "interface_name:(?P<interface>[^,]+),status:(?P<status>[^,]+),.*,TxB/s:(?P<tx>[0-9]+),RxB/s:(?P<rx>[0-9]+)"
+          | last 1 by (_time) partition by (ap, interface)
+          | format if (status:=Up) "1" as up
+          | format if (status:!=Up) "0" as up
+          | stats by (ap, interface) max(up) as wlan_up
+      - record: zyxel_ap_wlan_tx_bytes_per_second
+        expr: >-
+          hostname:~"^Zyxel-" "INTERFACE STATISTICS" ~"interface_name:wlan-"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "interface_name:(?P<interface>[^,]+),status:(?P<status>[^,]+),.*,TxB/s:(?P<tx>[0-9]+),RxB/s:(?P<rx>[0-9]+)"
+          | last 1 by (_time) partition by (ap, interface)
+          | stats by (ap, interface) max(tx) as tx_bytes_per_second
+      - record: zyxel_ap_wlan_rx_bytes_per_second
+        expr: >-
+          hostname:~"^Zyxel-" "INTERFACE STATISTICS" ~"interface_name:wlan-"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "interface_name:(?P<interface>[^,]+),status:(?P<status>[^,]+),.*,TxB/s:(?P<tx>[0-9]+),RxB/s:(?P<rx>[0-9]+)"
+          | last 1 by (_time) partition by (ap, interface)
+          | stats by (ap, interface) max(rx) as rx_bytes_per_second
+      - record: zyxel_ap_port_up
+        expr: >-
+          hostname:~"^Zyxel-" "INTERFACE STATISTICS" ~"interface_name:PORT"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "interface_name:(?P<port>[^,]+),status:(?P<status>[^,]+),"
+          | last 1 by (_time) partition by (ap, port)
+          | format if (status:=Down) "0" as up
+          | format if (status:!=Down) "1" as up
+          | stats by (ap, port) max(up) as port_up
+      - record: zyxel_ap_port_speed_mbps
+        expr: >-
+          hostname:~"^Zyxel-" "INTERFACE STATISTICS" ~"interface_name:PORT"
+          | extract_regexp "^Zyxel-(?P<ap>.+)$" from hostname
+          | extract_regexp "interface_name:(?P<port>[^,]+),status:(?P<status>[^,]+),"
+          | last 1 by (_time) partition by (ap, port)
+          | extract_regexp "^(?P<speed>[0-9]+)M" from status
+          | math (speed default 0) as speed
+          | stats by (ap, port) max(speed) as port_speed_mbps
