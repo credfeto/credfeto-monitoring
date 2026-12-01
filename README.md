@@ -35,6 +35,28 @@ echo "<webhook url>" > alertmanager/webhook_url # first-time setup: chat webhook
 
 Grafana is available on port `3000` once the stack is running. Its VictoriaMetrics datasource and dashboards (host overview, Docker containers, switches and NAS) are provisioned automatically from `server/victoriaMetrics/grafana/provisioning/`; no manual configuration is required.
 
+#### Dropping syslog noise
+
+Some senders log debug lines nobody needs, and the device offers no setting to stop them: the Zyxel APs (Nebula firmware) send `init_user_aware: entered: (null), ...` several times a second each: about 1,300 of the 1,500 lines a minute the four APs send, or 1.9 M lines a day. These are dropped before VictoriaLogs sees them, so they are never stored. VictoriaLogs (v1.54.0) can only drop fields at ingestion, not whole lines, and a relay in front of it would make every message arrive from the relay's address, losing each sender's `remote_ip`. So `firewall/configure` installs `monitoring-syslog-drop.service`, which runs `firewall/syslog-drop`: each rule in `firewall/syslog-drop-rules` becomes an iptables string match in the `MON_SYSLOG_DROP` chain of the raw table, applied to the UDP datagrams sent to port `514` before Docker translates the port. Senders keep using port `514`, and everything else arrives unchanged.
+
+The current rules:
+
+| Hostname prefix | Message text                | Why                                      |
+|-----------------|-----------------------------|------------------------------------------|
+| `Zyxel-`        | `init_user_aware: entered:` | Zyxel AP firmware debug line (issue #85) |
+
+To drop another line, add a line `<hostname prefix>|<text in the message>` to `firewall/syslog-drop-rules`, for example `MikroTik-|some noisy text`. A datagram is dropped when the syslog header's hostname starts with the prefix (a space followed by the prefix appears in its first 160 bytes) and the message contains the text anywhere. Both are literal, case-sensitive strings: no wildcards or regular expressions, and no `|`. Keep the text specific, because any datagram that matches both is lost. Once the change is on main, `monitoring-firewall-sync.timer` applies it within 15 minutes (or run `sudo ./firewall/configure` in `server/victoriaMetrics` on the host to apply it at once). Only UDP is filtered: dropping part of a TCP stream would corrupt the messages around it, so lines sent over TCP are always stored.
+
+To check the rules and how many datagrams each has dropped, and that the lines no longer arrive (the LogsQL query should return nothing):
+
+```sh
+sudo iptables -t raw -nvL MON_SYSLOG_DROP
+```
+
+```logsql
+_time:5m hostname:~"Zyxel" "init_user_aware"
+```
+
 ### SNMP: switches and NAS
 
 The switches and the NAS boxes cannot run a Telegraf agent, so `telegraf-snmp` (Telegraf in the stack, configured by `server/victoriaMetrics/telegraf-snmp/snmp.conf`) polls them over SNMPv3 every 60 seconds and writes straight to VictoriaMetrics. Each device's metrics carry its name in the `host` tag:
@@ -160,6 +182,8 @@ It is reached from outside through the reverse proxies: the firewall lets only t
 | `docker_fwd` (nftables `mon_egress`) | containers -> outside world | DNS, HTTPS to the proxies, Discord (Alertmanager), grafana.com (Grafana), Docker Hub and ghcr.io (Watchtower), SNMP (UDP 161) to the switches and NAS boxes (telegraf-snmp)                                                |
 
 SSH to the host is left to the host's base configuration.
+
+Syslog lines that are pure noise are dropped by an iptables chain of their own, `MON_SYSLOG_DROP`; see [Dropping syslog noise](#dropping-syslog-noise).
 
 Ingress is an nftables table of its own (`firewall/ingress.nft.template`, loaded by `monitoring-ingress-firewall.service` before Docker starts) rather than a firewalld policy, because Docker translates published ports itself and firewalld accepts all translated traffic before its policies run. The table only looks at new connections to published ports and matches the published port number. Egress is a table of its own too: the whole table, address sets included, is replaced in a single `nft -f` transaction, so a refresh never makes firewalld reload, and a ruleset that fails to load leaves the previous one in place.
 

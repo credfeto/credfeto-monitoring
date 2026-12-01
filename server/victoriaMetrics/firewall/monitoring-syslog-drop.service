@@ -1,0 +1,13 @@
+[Unit]
+Description=Drop unwanted syslog lines (firewall/syslog-drop-rules) before VictoriaLogs stores them
+Wants=network-pre.target
+After=network-pre.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/bin/monitoring-syslog-drop
+ExecStop=/usr/local/bin/monitoring-syslog-drop --remove
+
+[Install]
+WantedBy=multi-user.target

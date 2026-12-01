@@ -1,0 +1,88 @@
+#!/bin/sh
+
+# Drops unwanted syslog lines before VictoriaLogs stores them. VictoriaLogs has
+# no ingestion-time filter that drops whole syslog lines (only fields), and a
+# relay in front of it would make every message arrive from the relay, losing
+# the sender's remote_ip. So the drop happens in the kernel: each rule in
+# syslog-drop-rules becomes an iptables string match on the UDP datagrams sent
+# to port 514, in the raw table's PREROUTING, before Docker translates the
+# port. Everything else reaches VictoriaLogs untouched, sender address and all.
+#
+# UDP only: a TCP segment can carry part of a message or several messages, and
+# dropping one would break the stream.
+#
+# Usage: monitoring-syslog-drop [--remove]
+# Installed by ./configure as /usr/local/bin/monitoring-syslog-drop and run by
+# monitoring-syslog-drop.service. Each run rebuilds the chain from the rules
+# file, so it is safe to repeat.
+
+set -eu
+
+die() {
+    echo "syslog-drop: $*" >&2
+    exit 1
+}
+
+[ "$(id -u)" -eq 0 ] || die "must run as root"
+
+# Keep in sync with ./configure.
+RULES_FILE="${MONITORING_SYSLOG_DROP_RULES:-/usr/local/share/credfeto-monitoring/syslog-drop-rules}"
+CHAIN="MON_SYSLOG_DROP"
+PORT="514"
+# The hostname must start within this many bytes of the IP header: IP and UDP
+# headers (28 bytes for IPv4, 48 for IPv6) plus the syslog priority, version
+# and timestamp come before it.
+HOST_WITHIN="160"
+
+remove_chain() {
+    tool="$1"
+    while "${tool}" -w -t raw -D PREROUTING -j "${CHAIN}" 2> /dev/null; do :; done
+    if "${tool}" -w -t raw -nL "${CHAIN}" > /dev/null 2>&1; then
+        "${tool}" -w -t raw -F "${CHAIN}"
+        "${tool}" -w -t raw -X "${CHAIN}"
+    fi
+}
+
+apply_chain() {
+    tool="$1"
+    if ! "${tool}" -w -t raw -nL "${CHAIN}" > /dev/null 2>&1; then
+        "${tool}" -w -t raw -N "${CHAIN}"
+    fi
+    "${tool}" -w -t raw -F "${CHAIN}"
+    while IFS='|' read -r host text; do
+        case "${host}" in
+            '' | '#'*) continue ;;
+        esac
+        [ -n "${text}" ] || die "${RULES_FILE}: rule '${host}' has no message text"
+        "${tool}" -w -t raw -A "${CHAIN}" -p udp --dport "${PORT}" \
+            -m string --algo bm --string "${text}" \
+            -m string --algo bm --to "${HOST_WITHIN}" --string " ${host}" \
+            -m comment --comment "syslog-drop: ${host}" \
+            -j DROP
+    done < "${RULES_FILE}"
+    if ! "${tool}" -w -t raw -C PREROUTING -j "${CHAIN}" 2> /dev/null; then
+        "${tool}" -w -t raw -I PREROUTING -j "${CHAIN}"
+    fi
+}
+
+MODE="apply"
+case "${1:-}" in
+    '') ;;
+    --remove) MODE="remove" ;;
+    *) die "usage: $0 [--remove]" ;;
+esac
+
+command -v iptables > /dev/null 2>&1 || die "iptables is not installed (Docker needs it too)"
+[ "${MODE}" = "remove" ] || [ -r "${RULES_FILE}" ] || die "cannot read ${RULES_FILE}"
+
+for TOOL in iptables ip6tables; do
+    if ! command -v "${TOOL}" > /dev/null 2>&1; then
+        echo "syslog-drop: ${TOOL} is not installed; skipping it" >&2
+        continue
+    fi
+    if [ "${MODE}" = "remove" ]; then
+        remove_chain "${TOOL}"
+    else
+        apply_chain "${TOOL}"
+    fi
+done
