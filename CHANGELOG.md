@@ -50,6 +50,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Funfair MCP host filter matched nothing: vmauth decoded the + in its regex as a space
 - Firewall sync logs each changed file path on its own line, including paths with spaces
 - Client and server scripts print colour codes only to a terminal, not into piped output
+- Arch install runs `pacman -Syu --needed`, so a stale database no longer causes 404s
 ### Changed
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
