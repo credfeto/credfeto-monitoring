@@ -189,6 +189,8 @@ Ingress is an nftables table of its own (`firewall/ingress.nft.template`, loaded
 
 Destinations without a stable address are address sets in the table that `monitoring-egress-refresh.timer` rebuilds 30 seconds after boot and then every 10 minutes, loading the table only when it differs from the loaded one: names resolved from DNS (a name that does not resolve keeps its last good addresses), plus GitHub's and Cloudflare's published ranges (`firewall/github-egress-ranges` and `firewall/cloudflare-egress-ranges`, regenerated on a workstation with the matching `firewall/update-*-egress-ranges` script). Cloudflare is allowed as a whole range because it fronts Discord and Docker Hub's image CDN and rotates their addresses too fast for resolved addresses to keep up.
 
+`MONITORING_METRICS_WRITERS_V4` in `.env` also opens 8428 to the IPv4 hosts it lists (addresses, CIDRs or `a-b` ranges, space or comma separated), so they can write metrics straight to VictoriaMetrics instead of through the proxies, for example the Proxmox nodes. Empty or unset keeps 8428 to the proxies only.
+
 `MONITORING_FIREWALL_ENFORCE` in `.env` is the only switch. Unset or anything other than `true` is observation mode: every rule is in place, but traffic that matches none of them still flows and is logged with the prefix `mon-ingress-unmatched:`, `mon-egress-unmatched:` or `mon-egress-docker-unmatched:` (rate-limited to 30 a minute). Run in observation mode first and check the journal for anything legitimate that is not covered:
 
 ```sh

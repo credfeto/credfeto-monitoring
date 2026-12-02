@@ -15,6 +15,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Host ingress and egress firewall (`firewall/configure`), in observation mode until enforce is set
 - MCP servers need a bearer token (401 without it); mcp-victorialogs v1.10.0 does not enforce it yet
 ### Added
+- Ingress: optional direct metrics writes on 8428 from MONITORING_METRICS_WRITERS_V4 hosts - #91
 - NasDiskStatusAbnormal fires only on 4/5: hot spares and unused disks report 3 (not initialised)
 - VictoriaLogs no longer drops journald uploads in bursts (more parallel inserts, longer wait)
 - Grafana dashboard "OPNsense Network": WAN and per-VLAN traffic, latency, loss and pf states
