@@ -1,4 +1,4 @@
---- # Validate the vmalert alerting rules
+--- # Validate the vmalert rules
 name: "PR: vmalert Rules"
 on:
   pull_request:
@@ -33,7 +33,7 @@ jobs:
 
       # The image comes from docker-compose.yml so the rules are checked by the
       # same vmalert version that loads them in production.
-      - name: "Check vmalert rules"
+      - name: "Find the vmalert image"
         shell: bash
         run: |
           image="$(grep -oE 'victoriametrics/vmalert:[^[:space:]"]+' "$GITHUB_WORKSPACE/server/victoriaMetrics/docker-compose.yml" | head -n 1 || true)"
@@ -42,7 +42,31 @@ jobs:
             exit 1
           fi
           echo "Using $image"
+          echo "VMALERT_IMAGE=$image" >> "$GITHUB_ENV"
+          echo "VMALERT_TOOL_IMAGE=${image/vmalert:/vmalert-tool:}" >> "$GITHUB_ENV"
+
+      # vmalert rules (VictoriaMetrics datasource): -dryRun parses every rule and exits.
+      - name: "Check vmalert rules"
+        shell: bash
+        run: |
           docker run --rm --network none \
-            --volume "$GITHUB_WORKSPACE/server/victoriaMetrics/vmalert/rules:/etc/vmalert/rules:ro" \
-            "$image" \
-            -dryRun -rule='/etc/vmalert/rules/*.yml'
+            --volume "$GITHUB_WORKSPACE/server/victoriaMetrics/vmalert:/vmalert:ro" \
+            "$VMALERT_IMAGE" \
+            -dryRun -rule='/vmalert/rules/*.yml'
+
+      # vmalert-logs rules (LogsQL, VictoriaLogs datasource).
+      - name: "Check vmalert-logs rules"
+        shell: bash
+        run: |
+          docker run --rm --network none \
+            --volume "$GITHUB_WORKSPACE/server/victoriaMetrics/vmalert:/vmalert:ro" \
+            "$VMALERT_IMAGE" \
+            -dryRun -rule='/vmalert/logs-rules/*.yml' -rule.defaultRuleType=vlogs
+
+      - name: "Run vmalert rule unit tests"
+        shell: bash
+        run: |
+          docker run --rm --network none \
+            --volume "$GITHUB_WORKSPACE/server/victoriaMetrics/vmalert:/vmalert:ro" \
+            "$VMALERT_TOOL_IMAGE" \
+            unittest --files='/vmalert/tests/*.test.yml'

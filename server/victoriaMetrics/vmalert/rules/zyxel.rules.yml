@@ -1,0 +1,62 @@
+---
+groups:
+  - name: zyxel
+    interval: 1m
+    rules:
+      # The Zyxel APs' metrics are recorded from their syslog stats lines by
+      # vmalert-logs (../logs-rules/zyxel.rules.yml); label ap is the hostname
+      # without "Zyxel-". See README.md, "Zyxel access points".
+      #
+      # Age of each AP's newest stats line. max_over_time over a day keeps
+      # the last timestamp after the recorded series stops (an hour after the
+      # AP goes silent), so the age keeps growing.
+      - record: zyxel_ap_last_report_seconds
+        expr: time() - max by (ap) (max_over_time(zyxel_ap_last_report_timestamp_seconds[1d]))
+      - alert: ZyxelApNotReporting
+        expr: time() - max by (ap) (max_over_time(zyxel_ap_last_report_timestamp_seconds[1d])) > 600
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zyxel AP {{ $labels.ap }} has stopped sending stats"
+          description: "No stats line from Zyxel-{{ $labels.ap }} for {{ $value | humanizeDuration }}: the AP, its syslog or VictoriaLogs is down."
+      # Uptime falls only when the AP restarts. Nebula reboots every AP once
+      # a day overnight, so a restart after 23 hours or more of uptime is the
+      # scheduled one and is ignored; only an earlier restart alerts.
+      - alert: ZyxelApRebooted
+        expr: |
+          max by (ap) (resets(zyxel_ap_uptime_seconds[15m])) > 0
+            and on (ap)
+          max by (ap) (max_over_time(zyxel_ap_uptime_seconds[15m])) < 82800
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zyxel AP {{ $labels.ap }} has restarted unexpectedly"
+          description: "The uptime of Zyxel-{{ $labels.ap }} went down in the last 15 minutes after under 23 hours: not the daily reboot."
+      # The uplink is whichever port ran at 2.5 Gbit/s in the last day; the
+      # unused port, always Down (speed 0), never matches.
+      - alert: ZyxelApUplinkDegraded
+        expr: |
+          max by (ap, port) (zyxel_ap_port_speed_mbps) < 2500
+            and on (ap, port)
+          max by (ap, port) (max_over_time(zyxel_ap_port_speed_mbps[1d])) >= 2500
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zyxel AP {{ $labels.ap }} uplink {{ $labels.port }} is below 2.5 Gbit/s"
+          description: "{{ $labels.port }} on Zyxel-{{ $labels.ap }} has been at {{ $value }} Mbit/s (0 = down) for 5 minutes."
+      # An SSID (radio interface) that was up at some time in the last 6 hours
+      # and has been down for 10 minutes. Interfaces that stay down (unused
+      # SSID slots) never match; one that stays down stops matching 6 hours
+      # after it was last up, so the alert then resolves.
+      - alert: ZyxelApSsidDown
+        expr: |
+          max by (ap, interface) (zyxel_ap_wlan_up) == 0
+            and on (ap, interface)
+          max by (ap, interface) (max_over_time(zyxel_ap_wlan_up[6h])) == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Zyxel AP {{ $labels.ap }} SSID interface {{ $labels.interface }} is down"
+          description: "{{ $labels.interface }} on Zyxel-{{ $labels.ap }} was up in the last 6 hours and has been down for 10 minutes."

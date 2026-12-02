@@ -80,6 +80,24 @@ Every OID in `snmp.conf` is numeric, so the image needs no MIB files. The device
 
 To add a device, add its address to the matching `[[inputs.snmp]]` `agents` list and to the `processors.enum` host mapping in `snmp.conf`, and to `SNMP_TARGETS` in `firewall/egress`. `./update` recreates `telegraf-snmp`, so a changed `snmp.conf` applies straight away.
 
+### Zyxel access points
+
+The four Zyxel APs (`Zyxel-Stairs`, `Zyxel-Office`, `Zyxel-Bedroom`, `Zyxel-Garden`) are Nebula cloud-managed: they have no SNMP and no metrics endpoint, but they send their log to VictoriaLogs over syslog, and every 15 seconds or so it includes a system snapshot (`note="SYSTEM STATUS"`, `msg="cpu:6,memory:46,sessions:46,uptime:20:54:40"`) and a line per radio interface and Ethernet port (`note="INTERFACE STATISTICS"`, `msg="interface_name:wlan-2-1,status:Up,...,TxB/s:N,RxB/s:N"` or `msg="interface_name:PORT1,status:2500M/Full,..."`).
+
+`vmalert-logs`, a second vmalert instance whose datasource is VictoriaLogs (vmalert queries a single datasource), turns those lines into metrics every minute with the LogsQL recording rules (type `vlogs`) in `server/victoriaMetrics/vmalert/logs-rules/zyxel.rules.yml`, taking each AP's newest line of the minute, and writes them to VictoriaMetrics. Each series has an `ap` label (the hostname without `Zyxel-`) and a `stats_result` label that vmalert adds:
+
+| Metric                                                                   | Meaning                                                                     |
+|--------------------------------------------------------------------------|-----------------------------------------------------------------------------|
+| `zyxel_ap_cpu_percent`, `zyxel_ap_memory_percent`, `zyxel_ap_sessions`   | From the system snapshot                                                    |
+| `zyxel_ap_uptime_seconds`                                                | Uptime; a day count before `h:m:s` is accepted too                          |
+| `zyxel_ap_wlan_up{interface}`                                            | 1 when the radio interface (SSID slot) is Up, else 0                        |
+| `zyxel_ap_wlan_tx_bytes_per_second`, `zyxel_ap_wlan_rx_bytes_per_second` | Per radio interface                                                         |
+| `zyxel_ap_port_up{port}`, `zyxel_ap_port_speed_mbps{port}`               | Ethernet port: 1 unless Down; link speed (2500 for `2500M/Full`, 0 if Down) |
+| `zyxel_ap_last_report_timestamp_seconds`                                 | Unix time of the newest system snapshot in the last hour                    |
+| `zyxel_ap_last_report_seconds`                                           | Its age, recorded by vmalert (`vmalert/rules/zyxel.rules.yml`)              |
+
+The alerts are ordinary vmalert rules on those metrics (`vmalert/rules/zyxel.rules.yml`), with unit tests in `vmalert/tests/zyxel.test.yml`. The `PR: vmalert Rules` workflow runs `vmalert -dryRun` on both rule directories and the unit tests with `vmalert-tool`. The Grafana dashboard "Zyxel APs" shows each AP's uptime, CPU, memory, sessions, uplink speed and per-SSID throughput.
+
 ### Alerting
 
 `vmalert` evaluates the alerting rules in `server/victoriaMetrics/vmalert/rules/` against VictoriaMetrics and sends firing alerts to Alertmanager, which routes them to a Slack- or Discord-compatible chat webhook (Discord accepts Slack-formatted payloads via its `/slack` webhook suffix). vmalert's UI is available on port `8880`, Alertmanager's on port `9093`.
@@ -106,6 +124,10 @@ The starting rule set covers:
 - a NAS disk above 50 C for 10 minutes (`NasDiskTemperatureHigh`)
 - a NAS volume over 85% full (`NasVolumeSpaceLow`)
 - a MikroTik switch CPU above 70 C for 10 minutes (`MikrotikCpuTemperatureHigh`)
+- a Zyxel AP that has sent no stats line for 10 minutes (`ZyxelApNotReporting`); it also fires for every AP when VictoriaLogs or `vmalert-logs` is down
+- a Zyxel AP that restarted after less than 23 hours of uptime, so outside the daily scheduled reboot (`ZyxelApRebooted`, for 15 minutes after the restart)
+- a Zyxel AP uplink (the port that ran at 2500 Mbit/s in the last day) down or slower for 5 minutes (`ZyxelApUplinkDegraded`)
+- a Zyxel AP radio interface (SSID) that was up in the last 6 hours and has been down for 10 minutes (`ZyxelApSsidDown`); it resolves 6 hours after the interface was last up
 
 The NAS rules only look at values a NAS has just reported: a NAS that is powered off raises no alert, and an alert that was firing resolves while it is off.
 
