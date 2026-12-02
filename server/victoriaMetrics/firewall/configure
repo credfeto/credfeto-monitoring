@@ -81,6 +81,15 @@ INTERNAL_V6="fc00::/7 fe80::/10 2a02:8010:61d5::/48"
 PROXIES_V4="192.168.140.250 192.168.140.251"
 PROXIES_V6="2a02:8010:61d5:140::250 2a02:8010:61d5:140::251"
 
+# Extra IPv4 sources allowed to write metrics straight to VictoriaMetrics on
+# 8428 (MONITORING_METRICS_WRITERS_V4 in .env: addresses, CIDRs or a-b ranges,
+# separated by spaces or commas). Empty: only the proxies may.
+METRICS_WRITERS_V4="$(env_value MONITORING_METRICS_WRITERS_V4 | tr ',' ' ')"
+for W in ${METRICS_WRITERS_V4}; do
+    printf '%s' "${W}" | grep -Eq '^[0-9]{1,3}(\.[0-9]{1,3}){3}(/[0-9]{1,2}|-[0-9]{1,3}(\.[0-9]{1,3}){3})?$' \
+        || die "MONITORING_METRICS_WRITERS_V4: '${W}' is not an IPv4 address, CIDR or range"
+done
+
 # --- Retire the firewalld policies and ipsets an earlier version used. Their
 # refresh reloaded firewalld every 10 minutes, and a firewalld killed
 # mid-reload (for example by the OOM killer) leaves its block-everything table
@@ -116,6 +125,12 @@ install -d -m 755 /etc/credfeto-monitoring
 nft_list() {
     printf '%s' "$*" | sed 's/ /, /g'
 }
+if [ -n "${METRICS_WRITERS_V4}" ]; then
+    # shellcheck disable=SC2086
+    METRICS_WRITERS4_RULE="meta l4proto tcp ct original proto-dst 8428 ip saddr { $(nft_list ${METRICS_WRITERS_V4}) } accept"
+else
+    METRICS_WRITERS4_RULE="# none (MONITORING_METRICS_WRITERS_V4 is empty)"
+fi
 # The address lists are deliberately unquoted: nft_list joins its arguments.
 # shellcheck disable=SC2086
 sed -e "s|@INGRESS_ACTION@|${INGRESS_ACTION}|" \
@@ -123,6 +138,7 @@ sed -e "s|@INGRESS_ACTION@|${INGRESS_ACTION}|" \
     -e "s|@LAN6@|$(nft_list ${INTERNAL_V6})|" \
     -e "s|@PROXIES4@|$(nft_list ${PROXIES_V4})|" \
     -e "s|@PROXIES6@|$(nft_list ${PROXIES_V6})|" \
+    -e "s|@METRICS_WRITERS4_RULE@|${METRICS_WRITERS4_RULE}|" \
     "${SCRIPT_DIR}/ingress.nft.template" > /etc/credfeto-monitoring/ingress.nft.new
 nft -c -f /etc/credfeto-monitoring/ingress.nft.new || die "ingress.nft does not parse"
 mv /etc/credfeto-monitoring/ingress.nft.new /etc/credfeto-monitoring/ingress.nft
