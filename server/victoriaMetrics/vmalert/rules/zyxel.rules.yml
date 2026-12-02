@@ -19,14 +19,19 @@ groups:
         annotations:
           summary: "Zyxel AP {{ $labels.ap }} has stopped sending stats"
           description: "No stats line from Zyxel-{{ $labels.ap }} for {{ $value | humanizeDuration }}: the AP, its syslog or VictoriaLogs is down."
-      # Uptime falls only when the AP restarts.
+      # Uptime falls only when the AP restarts. Nebula reboots every AP once
+      # a day overnight, so a restart after 23 hours or more of uptime is the
+      # scheduled one and is ignored; only an earlier restart alerts.
       - alert: ZyxelApRebooted
-        expr: max by (ap) (resets(zyxel_ap_uptime_seconds[15m])) > 0
+        expr: |
+          max by (ap) (resets(zyxel_ap_uptime_seconds[15m])) > 0
+            and on (ap)
+          max by (ap) (max_over_time(zyxel_ap_uptime_seconds[15m])) < 82800
         labels:
           severity: warning
         annotations:
-          summary: "Zyxel AP {{ $labels.ap }} has restarted"
-          description: "The uptime of Zyxel-{{ $labels.ap }} went down in the last 15 minutes, so it restarted."
+          summary: "Zyxel AP {{ $labels.ap }} has restarted unexpectedly"
+          description: "The uptime of Zyxel-{{ $labels.ap }} went down in the last 15 minutes after under 23 hours: not the daily reboot."
       # The uplink is whichever port ran at 2.5 Gbit/s in the last day; the
       # unused port, always Down (speed 0), never matches.
       - alert: ZyxelApUplinkDegraded

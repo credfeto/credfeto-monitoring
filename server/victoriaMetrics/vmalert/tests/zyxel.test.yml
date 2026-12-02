@@ -46,9 +46,19 @@ tests:
               ap: Office
               severity: warning
             exp_annotations:
-              summary: "Zyxel AP Office has restarted"
-              description: "The uptime of Zyxel-Office went down in the last 15 minutes, so it restarted."
+              summary: "Zyxel AP Office has restarted unexpectedly"
+              description: "The uptime of Zyxel-Office went down in the last 15 minutes after under 23 hours: not the daily reboot."
       - eval_time: 30m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+  # Stairs takes its daily scheduled reboot at 24 hours of uptime (minute 11).
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_uptime_seconds{ap="Stairs",stats_result="uptime_seconds"}'
+        values: "85800+60x10 30+60x30"
+    alert_rule_test:
+      - eval_time: 12m
         groupname: zyxel
         alertname: ZyxelApRebooted
         exp_alerts: []

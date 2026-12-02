@@ -125,7 +125,7 @@ The starting rule set covers:
 - a NAS volume over 85% full (`NasVolumeSpaceLow`)
 - a MikroTik switch CPU above 70 C for 10 minutes (`MikrotikCpuTemperatureHigh`)
 - a Zyxel AP that has sent no stats line for 10 minutes (`ZyxelApNotReporting`); it also fires for every AP when VictoriaLogs or `vmalert-logs` is down
-- a Zyxel AP whose uptime went down, so it restarted (`ZyxelApRebooted`, for 15 minutes after the restart)
+- a Zyxel AP that restarted after less than 23 hours of uptime, so outside the daily scheduled reboot (`ZyxelApRebooted`, for 15 minutes after the restart)
 - a Zyxel AP uplink (the port that ran at 2500 Mbit/s in the last day) down or slower for 5 minutes (`ZyxelApUplinkDegraded`)
 - a Zyxel AP radio interface (SSID) that was up in the last 6 hours and has been down for 10 minutes (`ZyxelApSsidDown`); it resolves 6 hours after the interface was last up
 
