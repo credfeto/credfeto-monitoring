@@ -34,6 +34,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - vmalert `SmartDeviceNotReporting` warns when a disk stops sending SMART data
 - vmalert `SmartDataUnavailable` warns when a disk's SMART data cannot be read
 - vmalert `SmartHealthStale` warns when a listed disk returns no SMART health for 7 days
+- CI: PR workflow validates vmalert alert rules with `vmalert -dryRun`
 ### Fixed
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
