@@ -23,6 +23,10 @@
 # "mon-egress-docker-unmatched: ". The same rules serve both modes: run in
 # observation mode, check the log for anything legitimate, then enforce.
 #
+# Syslog noise: firewall/syslog-drop (monitoring-syslog-drop.service) drops the
+# UDP syslog datagrams that firewall/syslog-drop-rules lists, before Docker
+# translates port 514, so VictoriaLogs never stores them.
+#
 # SSH to the host is not handled here: it is the public zone's own rule set,
 # managed by the host's base configuration.
 
@@ -124,6 +128,13 @@ nft -c -f /etc/credfeto-monitoring/ingress.nft.new || die "ingress.nft does not 
 mv /etc/credfeto-monitoring/ingress.nft.new /etc/credfeto-monitoring/ingress.nft
 install -m 644 "${SCRIPT_DIR}/monitoring-ingress-firewall.service" /etc/systemd/system/monitoring-ingress-firewall.service
 
+# --- Syslog lines dropped before VictoriaLogs stores them (iptables string
+# match on UDP 514; see syslog-drop for why it is not nftables or a relay).
+install -m 755 "${SCRIPT_DIR}/syslog-drop" /usr/local/bin/monitoring-syslog-drop
+install -d -m 755 /usr/local/share/credfeto-monitoring
+install -m 644 "${SCRIPT_DIR}/syslog-drop-rules" /usr/local/share/credfeto-monitoring/syslog-drop-rules
+install -m 644 "${SCRIPT_DIR}/monitoring-syslog-drop.service" /etc/systemd/system/monitoring-syslog-drop.service
+
 # --- The egress table and its refresh timer ---
 install -m 755 "${SCRIPT_DIR}/egress" /usr/local/bin/monitoring-egress
 install -d -m 755 /usr/local/share/credfeto-monitoring
@@ -140,6 +151,9 @@ systemctl daemon-reload
 systemctl enable monitoring-ingress-firewall.service > /dev/null 2>&1
 # restart re-loads the table atomically (the file deletes and recreates it).
 systemctl restart monitoring-ingress-firewall.service || die "Failed to load the ingress firewall"
+systemctl enable monitoring-syslog-drop.service > /dev/null 2>&1
+# restart rebuilds the chain from the installed rules file.
+systemctl restart monitoring-syslog-drop.service || die "Failed to load the syslog drop rules"
 systemctl enable monitoring-egress-refresh.timer > /dev/null 2>&1
 systemctl restart monitoring-egress-refresh.timer
 # Load the table now rather than at the timer's first run.

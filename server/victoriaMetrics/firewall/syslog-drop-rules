@@ -1,0 +1,14 @@
+# Syslog lines dropped before VictoriaLogs stores them. Read by
+# firewall/syslog-drop (installed as /usr/local/bin/monitoring-syslog-drop),
+# which turns each rule into a kernel packet filter on UDP port 514; see
+# README.md, "Dropping syslog noise".
+#
+# One rule per line: <hostname prefix>|<text in the message>
+# A datagram is dropped when the hostname in its syslog header starts with the
+# prefix AND the message contains the text anywhere. Both are literal,
+# case-sensitive strings (no wildcards or regular expressions) and neither may
+# contain "|". Blank lines and lines starting with "#" are ignored.
+
+# Zyxel APs (Nebula firmware): a debug line several times a second per AP,
+# about 1,300 of the 1,500 lines a minute they send (issue #85).
+Zyxel-|init_user_aware: entered:
