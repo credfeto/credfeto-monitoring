@@ -126,7 +126,7 @@ install_pacman_packages() {
     done
 
     if [ "$#" -gt 0 ]; then
-        sudo pacman -S --noconfirm "$@"
+        sudo pacman -Syu --needed --noconfirm "$@"
     fi
 }
 
