@@ -39,6 +39,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Zyxel AP `init_user_aware` debug lines are dropped before VictoriaLogs stores them (syslog-drop)
 - Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
 ### Fixed
+- ZyxelApRebooted no longer fires when a scheduled AP reboot resets the uptime twice - #93
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
 - `firewall/configure` takes a lock, so the sync timer and `./update` cannot run it at the same time

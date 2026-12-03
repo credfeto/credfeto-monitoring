@@ -21,12 +21,15 @@ groups:
           description: "No stats line from Zyxel-{{ $labels.ap }} for {{ $value | humanizeDuration }}: the AP, its syslog or VictoriaLogs is down."
       # Uptime falls only when the AP restarts. Nebula reboots every AP once
       # a day overnight, so a restart after 23 hours or more of uptime is the
-      # scheduled one and is ignored; only an earlier restart alerts.
+      # scheduled one and is ignored; only an earlier restart alerts. The
+      # uptime before the restart is looked for over 2 hours, longer than the
+      # reset window: a scheduled reboot can reset the uptime several times
+      # within a few minutes as the switch port flaps (#93).
       - alert: ZyxelApRebooted
         expr: |
           max by (ap) (resets(zyxel_ap_uptime_seconds[15m])) > 0
             and on (ap)
-          max by (ap) (max_over_time(zyxel_ap_uptime_seconds[15m])) < 82800
+          max by (ap) (max_over_time(zyxel_ap_uptime_seconds[2h])) < 82800
         labels:
           severity: warning
         annotations:
