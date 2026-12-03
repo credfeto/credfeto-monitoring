@@ -38,6 +38,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - CI: PR workflow validates vmalert alert rules with `vmalert -dryRun`
 - Zyxel AP `init_user_aware` debug lines are dropped before VictoriaLogs stores them (syslog-drop)
 - Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
+- Telegraf internal input and vmalert warning when an input fails to gather (#68)
 ### Fixed
 - ZyxelApRebooted no longer fires when a scheduled AP reboot resets the uptime twice - #93
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
