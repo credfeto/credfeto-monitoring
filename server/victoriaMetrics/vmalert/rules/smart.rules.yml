@@ -6,7 +6,7 @@ groups:
       # A disk asleep under -n standby emits no health_ok (Telegraf smart.go
       # v1.36.4), so a short lookback would go empty while a failing disk is
       # spun down and the alert would resolve and re-fire. last_over_time over
-      # 24h (the lookback host.rules.yml uses) keeps the last known health
+      # 24h keeps the last known health
       # while the disk sleeps; a newer health_ok=1 sample resolves it as soon
       # as the disk recovers, and a removed disk is left to
       # SmartDeviceNotReporting. Telegraf's power tag (ACTIVE/IDLE/STANDBY)
@@ -47,9 +47,9 @@ groups:
       # serial_no tags, because smartctl exits before printing identity (the
       # power tag that flips with the disk's state is dropped at source in
       # telegraf.conf), so both sides aggregate to (host, device) only. The
-      # window is a device seen in the last 24h (the lookback host.rules.yml
-      # uses) with no sample in the last 15m (three polls); it resolves 24h
-      # after the last sample. The host
+      # window is a device seen in the last 24h (this rule's own lookback,
+      # shorter than the 7d host.rules.yml uses) with no sample in the last
+      # 15m (three polls); it resolves 24h after the last sample. The host
       # freshness guard leaves a whole-host outage to HostNotReporting, and
       # for: 10m covers the wait for Telegraf's first 5m SMART poll after a
       # host or agent restart. Warning, not critical: a removed disk looks the

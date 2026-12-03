@@ -3,16 +3,17 @@ groups:
   - name: host
     interval: 1m
     rules:
-      # 24h lookback (not 30m) so this keeps recording - and HostNotReporting/
-      # MetricsIngestionStalled keep firing - for the full duration of a real
-      # outage; a short window makes the series vanish once it elapses, which
-      # silently resolves the alert while the host is still down.
+      # 7d lookback (not 30m or 24h) so this keeps recording - and
+      # HostNotReporting/MetricsIngestionStalled keep firing - for up to 7
+      # days into an outage; a short window makes the series vanish once it
+      # elapses, which silently resolves the alert while the host is still
+      # down. A host gone for longer than 7d drops out and its alert clears.
       - record: host:metrics_stale_seconds
         # tlast_over_time returns the timestamp of the last raw sample in the
         # window. timestamp(last_over_time(...)) returns the evaluation time in
         # VictoriaMetrics, so the old expression was always ~0 and
         # HostNotReporting could never fire.
-        expr: time() - tlast_over_time(cpu_usage_idle{cpu="cpu-total"}[24h])
+        expr: time() - tlast_over_time(cpu_usage_idle{cpu="cpu-total"}[7d])
 
       - alert: HostNotReporting
         expr: host:metrics_stale_seconds > 300
@@ -21,7 +22,11 @@ groups:
           severity: critical
         annotations:
           summary: "Host {{ $labels.host }} is not reporting metrics"
-          description: "No metrics have been received from host {{ $labels.host }} for over 5 minutes."
+          description: >-
+            No metrics have been received from host {{ $labels.host }} for over 5 minutes.
+            This alert clears when the host reports again, or by itself 7 days after its
+            last sample even if the host is still down, so a resolved notification does
+            not always mean the host came back.
 
       - alert: MetricsIngestionStalled
         # count() over zero matched series returns zero output series, not a
