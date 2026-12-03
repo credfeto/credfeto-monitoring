@@ -57,6 +57,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Arch install runs `pacman -Syu --needed`, so a stale database no longer causes 404s
 - HostNotReporting keeps alerting for up to 7 days instead of clearing itself after 24h - #69
 - vmalert: ContainerRestartLooping sums resets across container_status series so it can fire - #67
+- Client install.sh adds the Arch fleet telegraf HTTP/1.1, hardening and write watchdog (#98)
 ### Changed
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
