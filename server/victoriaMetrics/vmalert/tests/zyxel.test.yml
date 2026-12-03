@@ -62,6 +62,25 @@ tests:
         groupname: zyxel
         alertname: ZyxelApRebooted
         exp_alerts: []
+  # Stairs takes its scheduled reboot at 24 hours of uptime (minute 11), and
+  # the uptime resets again at minutes 13 and 15 as the switch port flaps.
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_uptime_seconds{ap="Stairs",stats_result="uptime_seconds"}'
+        values: "85800+60x10 30+60x1 20+60x1 10+60x40"
+    alert_rule_test:
+      - eval_time: 12m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+      - eval_time: 16m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+      - eval_time: 28m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
   # PORT1 (the uplink) drops to 1000 Mbit/s at minute 11; PORT2 is never used.
   - interval: 1m
     input_series:
