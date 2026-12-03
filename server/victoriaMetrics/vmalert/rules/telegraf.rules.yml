@@ -1,0 +1,19 @@
+---
+groups:
+  - name: telegraf
+    interval: 5m
+    rules:
+      # [[inputs.internal]] counts gather errors per input plugin. This catches
+      # an input that fails before it emits any point of its own, for example
+      # the SMART input when sudo refuses smartctl --scan, which no
+      # per-device SMART rule can see.
+      - alert: TelegrafInputGatherErrors
+        expr: sum by (host, input) (increase(internal_gather_errors[30m])) > 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Telegraf input {{ $labels.input }} on {{ $labels.host }} is failing to gather"
+          description: >-
+            Telegraf input {{ $labels.input }} on {{ $labels.host }} reported
+            gather errors in the last 30 minutes. Check the telegraf journal.
