@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
 die() {
     if [ -t 2 ]; then
         printf '\n\033[31m✗\033[0m %s\n' "$*" >&2
@@ -330,6 +332,84 @@ install_telegraf_smart_sudoers() {
     success "Installed ${sudoers_path}."
 }
 
+# Installs SOURCE as DEST with MODE when DEST differs (or is missing), and
+# records that something changed in reliability_changed (and, for the telegraf
+# drop-ins, in telegraf_restart_needed). Compared as root, so a root-only
+# destination still compares correctly.
+install_if_changed() {
+    source_path="$1"
+    dest_path="$2"
+    mode="$3"
+    if sudo cmp -s "${source_path}" "${dest_path}"; then
+        return 1
+    fi
+    sudo install -o root -g root -m "${mode}" "${source_path}" "${dest_path}"
+    info "Installed ${dest_path}."
+    reliability_changed=1
+    return 0
+}
+
+# The same telegraf reliability fixes credfeto-setup-arch-vm's roles/telegraf
+# applies to the Arch fleet, from the copies in systemd/ next to this script:
+# - 10-http1.conf: HTTP/1.1 for the outputs, so a connection a firewall or ISP
+#   drop killed is replaced on the next write instead of failing for ~15 min;
+# - hardening.conf: sandboxing directives that add no mount namespace, so the
+#   disk input's series do not change;
+# - telegraf-write-watchdog (+ .service, .timer): restarts telegraf when its
+#   writes have failed for most of the last 5 minutes, rate-limited.
+# Idempotent: files are copied only when they differ, systemd is reloaded only
+# when something changed, and telegraf is restarted only when a drop-in did.
+install_telegraf_reliability() {
+    if [ ! -d /run/systemd/system ]; then
+        info "systemd is not running, skipping the telegraf reliability drop-ins and watchdog."
+        return
+    fi
+
+    info "Installing telegraf reliability drop-ins and write watchdog..."
+    systemd_source="${SCRIPT_DIR}/systemd"
+    reliability_changed=0
+    telegraf_restart_needed=0
+
+    sudo install -d -o root -g root -m 0755 /etc/systemd/system/telegraf.service.d
+    for drop_in in 10-http1.conf hardening.conf; do
+        if install_if_changed "${systemd_source}/${drop_in}" "/etc/systemd/system/telegraf.service.d/${drop_in}" 0644; then
+            telegraf_restart_needed=1
+        fi
+    done
+
+    # The script goes in before the units that run it, so the timer never fires
+    # with the script missing.
+    sudo install -d -o root -g root -m 0755 /usr/local/libexec
+    install_if_changed "${systemd_source}/telegraf-write-watchdog" /usr/local/libexec/telegraf-write-watchdog 0755 || true
+    timer_changed=0
+    install_if_changed "${systemd_source}/telegraf-write-watchdog.service" /etc/systemd/system/telegraf-write-watchdog.service 0644 || true
+    if install_if_changed "${systemd_source}/telegraf-write-watchdog.timer" /etc/systemd/system/telegraf-write-watchdog.timer 0644; then
+        timer_changed=1
+    fi
+
+    if [ "${reliability_changed}" -eq 1 ]; then
+        sudo systemctl daemon-reload
+    fi
+
+    sudo systemctl enable --now telegraf-write-watchdog.timer > /dev/null 2>&1 \
+        || die "Failed to enable telegraf-write-watchdog.timer."
+    # A running timer keeps the schedule it was started with.
+    if [ "${timer_changed}" -eq 1 ]; then
+        sudo systemctl restart telegraf-write-watchdog.timer
+    fi
+
+    if [ "${telegraf_restart_needed}" -eq 1 ] && systemctl is-active --quiet telegraf; then
+        info "telegraf drop-ins changed, restarting telegraf..."
+        sudo systemctl restart telegraf
+    fi
+
+    if [ "${reliability_changed}" -eq 1 ]; then
+        success "telegraf reliability drop-ins and watchdog installed."
+    else
+        info "telegraf reliability drop-ins and watchdog already up to date, skipping."
+    fi
+}
+
 main() {
     # A single EXIT trap covers every temporary file, because POSIX sh keeps
     # only one handler per condition and a later trap would replace this one.
@@ -339,6 +419,7 @@ main() {
     detect_and_install
     install_telegraf_smart_sudoers
     add_telegraf_to_docker_group
+    install_telegraf_reliability
     success "Telegraf installation complete."
 }
 
