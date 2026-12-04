@@ -62,6 +62,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
 - The MCP servers use `:latest` images, and Watchtower (`WATCHTOWER_SCHEDULE`) keeps them up to date
 - The host egress firewall is one nftables table (`inet mon_egress`) instead of firewalld policies
+- Disk fill alerts: 7-day warning from a 48h trend, plus a critical DiskFillingFast (#101)
 ### Deprecated
 ### Removed
 - Unused .NET template scaffolding removed: src/global.json and the Credfeto.Template solution files
