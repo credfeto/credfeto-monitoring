@@ -1,0 +1,154 @@
+---
+# vmalert-tool unit tests for the disk-fill rules in rules/resources.rules.yml
+# (run in CI by .github/workflows/vmalert-rules.yml). Samples every 5 minutes,
+# like Telegraf's disk input, with enough history for the 48h trend.
+rule_files:
+  - ../rules/resources.rules.yml
+evaluation_interval: 5m
+tests:
+  # Deploy/prune sawtooth: every 12h an image pull steps usage from 55% to
+  # 75%, and the prune six hours later steps it back. Neither rule may fire,
+  # including just after a step.
+  - interval: 5m
+    input_series:
+      - series: 'disk_used_percent{host="saw.lan",path="/",device="sda2",fstype="ext4",mode="rw"}'
+        values: "75x71 55x71 75x71 55x71 75x71 55x71 75x71 55x71 75x71 55x71 75"
+    alert_rule_test:
+      - eval_time: 48h5m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 48h5m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 48h10m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 48h10m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 48h15m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 48h15m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 48h30m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 48h30m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 50h
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 50h
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 54h5m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 54h5m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 54h15m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 54h15m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 59h55m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 59h55m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+  # Slow steady growth of 6% a day from 52%: reaches 100% within 7 days
+  # (fires the 7-day warning) but never fills within 4 hours (no critical).
+  - interval: 5m
+    input_series:
+      - series: 'disk_used_percent{host="slow.lan",path="/",device="sda2",fstype="ext4",mode="rw"}'
+        values: "52+0.0208333x720"
+    alert_rule_test:
+      - eval_time: 47h
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []
+      - eval_time: 60h
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts:
+          - exp_labels:
+              host: slow.lan
+              path: /
+              device: sda2
+              fstype: ext4
+              severity: warning
+            exp_annotations:
+              summary: "Disk / on slow.lan predicted to fill within 7 days"
+              description: "Based on the trend over the last 48 hours, / on slow.lan is predicted to reach 100% used within 7 days."
+      - eval_time: 60h
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+  # A runaway: flat at 55% for 2h, then +2% every 5 minutes (24% an hour).
+  - interval: 5m
+    input_series:
+      - series: 'disk_used_percent{host="fast.lan",path="/",device="sda2",fstype="ext4",mode="rw"}'
+        values: "55x24 57+2x10"
+    alert_rule_test:
+      - eval_time: 1h55m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
+      - eval_time: 2h40m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts:
+          - exp_labels:
+              host: fast.lan
+              path: /
+              device: sda2
+              fstype: ext4
+              severity: critical
+            exp_annotations:
+              summary: "Disk / on fast.lan is filling fast"
+              description: "/ on fast.lan is over 90% full, or its growth over the last hour will fill it within 4 hours."
+  # Over 90% full on its own, with no growth.
+  - interval: 5m
+    input_series:
+      - series: 'disk_used_percent{host="full.lan",path="/",device="sda2",fstype="ext4",mode="rw"}'
+        values: "92x24"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts:
+          - exp_labels:
+              host: full.lan
+              path: /
+              device: sda2
+              fstype: ext4
+              severity: critical
+            exp_annotations:
+              summary: "Disk / on full.lan is filling fast"
+              description: "/ on full.lan is over 90% full, or its growth over the last hour will fill it within 4 hours."
+      - eval_time: 30m
+        groupname: resources
+        alertname: DiskWillFillWithin7Days
+        exp_alerts: []

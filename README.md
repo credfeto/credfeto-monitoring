@@ -109,7 +109,8 @@ Alertmanager also sends every alert (firing and resolved) to a second receiver, 
 The starting rule set covers:
 
 - a host that has stopped reporting metrics
-- disk usage over 85%, or predicted to fill within 24 hours
+- disk usage over 85%, or predicted to fill within 7 days from the 48-hour trend (`DiskWillFillWithin7Days`)
+- a disk over 90% full, or still growing at a rate that fills it within 4 hours (`DiskFillingFast`, critical)
 - sustained high CPU usage
 - low available memory
 - a Docker container that is restart-looping

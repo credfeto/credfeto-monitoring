@@ -12,23 +12,44 @@ groups:
           summary: "Disk {{ $labels.path }} on {{ $labels.host }} is over 85% full"
           description: "{{ $labels.path }} on {{ $labels.host }} is {{ $value | printf \"%.1f\" }}% full."
 
-      - alert: DiskWillFillWithin24Hours
-        # Telegraf's `mode` label (rw/ro) can flip across a reboot, which
-        # starts a brand-new series; predict_linear over a series only minutes
-        # old extrapolates the post-boot churn (image pulls, log replay) to
-        # >100% (seen after the 2026-11-22 rolling Proxmox reboot on hosts at
-        # 33-40% used). So: ignore `mode`, require a full 6h of history, and
-        # only fire on disks that are already at least half full.
+      - alert: DiskWillFillWithin7Days
+        # Slow growth only: the trend over 48h, which spans the deploy/prune
+        # sawtooth (an image pull steps usage up, a prune steps it back down)
+        # at least twice, so steps average out instead of being extrapolated.
+        # Telegraf's `mode` label (rw/ro) can flip across a reboot, starting a
+        # new series, so `mode` is ignored and a full 48h of history is
+        # required; only disks already at least half full can fire.
         expr: |
-          max without (mode) (predict_linear(disk_used_percent[6h], 86400)) > 100
-            and max without (mode) (disk_used_percent offset 6h) > 0
+          max without (mode) (predict_linear(disk_used_percent[48h], 7 * 86400)) > 100
+            and max without (mode) (disk_used_percent offset 48h) > 0
             and max without (mode) (disk_used_percent) > 50
         for: 1h
         labels:
           severity: warning
         annotations:
-          summary: "Disk {{ $labels.path }} on {{ $labels.host }} predicted to fill within 24 hours"
-          description: "Based on the trend over the last 6 hours, {{ $labels.path }} on {{ $labels.host }} is predicted to reach 100% used within 24 hours."
+          summary: "Disk {{ $labels.path }} on {{ $labels.host }} predicted to fill within 7 days"
+          description: "Based on the trend over the last 48 hours, {{ $labels.path }} on {{ $labels.host }} is predicted to reach 100% used within 7 days."
+
+      - alert: DiskFillingFast
+        # A genuine runaway (for example a log growing by GBs an hour) that the
+        # 48h trend would smooth over: the disk is over 90% full, or the last
+        # hour's trend fills it within 4 hours AND it is still growing now
+        # (higher than 10 minutes ago). The "still growing" test stops a
+        # one-off step, such as an image pull, from firing: once the pull
+        # ends, usage is flat and the condition clears before `for` is met.
+        expr: |
+          max without (mode) (disk_used_percent) > 90
+          or (
+            max without (mode) (predict_linear(disk_used_percent[1h], 4 * 3600)) > 100
+              and max without (mode) (disk_used_percent - disk_used_percent offset 10m) > 0
+              and max without (mode) (disk_used_percent offset 1h) > 0
+          )
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Disk {{ $labels.path }} on {{ $labels.host }} is filling fast"
+          description: "{{ $labels.path }} on {{ $labels.host }} is over 90% full, or its growth over the last hour will fill it within 4 hours."
 
       - alert: SustainedHighCpuUsage
         # Build machines (development, dev-upgrader-*) run CPU-bound .NET
