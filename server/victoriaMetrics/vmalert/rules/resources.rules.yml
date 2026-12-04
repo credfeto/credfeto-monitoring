@@ -51,6 +51,34 @@ groups:
           summary: "Disk {{ $labels.path }} on {{ $labels.host }} is filling fast"
           description: "{{ $labels.path }} on {{ $labels.host }} is over 90% full, or its growth over the last hour will fill it within 4 hours."
 
+      - alert: DiskNotReporting
+        # A filesystem that fails or is unmounted stops emitting
+        # disk_used_percent, so every other disk rule goes quiet instead of
+        # alerting. This fires for a path seen in the last 24h (the same
+        # lookback SmartDeviceNotReporting uses) with no current sample.
+        # `unless` against the 24h history keeps it firing for 24h rather than
+        # resolving as soon as the series vanishes. Telegraf's `mode` label
+        # (rw/ro) can flip across a reboot, so both sides aggregate to
+        # (host, path). The host freshness guard leaves a whole-host outage to
+        # HostNotReporting, and for: 10m rides out a reboot or brief gap.
+        expr: |
+          (
+            max by (host, path) (last_over_time(disk_used_percent[24h]))
+            unless
+            max by (host, path) (disk_used_percent)
+          )
+          and on (host) (host:metrics_stale_seconds < 300)
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Disk {{ $labels.path }} on {{ $labels.host }} has stopped reporting"
+          description: >-
+            {{ $labels.path }} on {{ $labels.host }} has sent no disk usage data while the
+            host is still reporting; the filesystem may have failed or been unmounted.
+            This alert clears by itself 24 hours after the last sample even if the
+            filesystem is still missing, so a resolved notification does not mean it came back.
+
       - alert: SustainedHighCpuUsage
         # Build machines (development, dev-upgrader-*) run CPU-bound .NET
         # builds for long stretches by design, so they are left out.
