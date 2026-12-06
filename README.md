@@ -61,14 +61,14 @@ _time:5m hostname:~"Zyxel" "init_user_aware"
 
 The switches and the NAS boxes cannot run a Telegraf agent, so `telegraf-snmp` (Telegraf in the stack, configured by `server/victoriaMetrics/telegraf-snmp/snmp.conf`) polls them over SNMPv3 every 60 seconds and writes straight to VictoriaMetrics. Each device's metrics carry its name in the `host` tag:
 
-| `host`             | Device                    | Address          |
-|--------------------|---------------------------|------------------|
-| `mikrotik-bedroom` | MikroTik switch, bedroom  | `192.168.10.5`   |
-| `mikrotik-office`  | MikroTik switch, office   | `192.168.10.4`   |
-| `mikrotik-stairs2` | MikroTik switch, stairs 2 | `192.168.10.3`   |
-| `mikrotik-stairs1` | MikroTik switch, stairs 1 | `192.168.10.2`   |
-| `nas-01`           | Synology NAS              | `192.168.220.17` |
-| `nas-02`           | Synology NAS              | `192.168.220.18` |
+| `host`                 | Device                          | Address          |
+|------------------------|---------------------------------|------------------|
+| `mikrotik-markbedroom` | MikroTik switch, Mark's bedroom | `192.168.10.5`   |
+| `mikrotik-office`      | MikroTik switch, office         | `192.168.10.4`   |
+| `mikrotik-stairs2`     | MikroTik switch, stairs 2       | `192.168.10.3`   |
+| `mikrotik-stairs1`     | MikroTik switch, stairs 1       | `192.168.10.2`   |
+| `nas-01`               | Synology NAS                    | `192.168.220.17` |
+| `nas-02`               | Synology NAS                    | `192.168.220.18` |
 
 What is polled, and why:
 
@@ -82,7 +82,7 @@ To add a device, add its address to the matching `[[inputs.snmp]]` `agents` list
 
 ### Zyxel access points
 
-The four Zyxel APs (`Zyxel-Stairs`, `Zyxel-Office`, `Zyxel-Bedroom`, `Zyxel-Garden`) are Nebula cloud-managed: they have no SNMP and no metrics endpoint, but they send their log to VictoriaLogs over syslog, and every 15 seconds or so it includes a system snapshot (`note="SYSTEM STATUS"`, `msg="cpu:6,memory:46,sessions:46,uptime:20:54:40"`) and a line per radio interface and Ethernet port (`note="INTERFACE STATISTICS"`, `msg="interface_name:wlan-2-1,status:Up,...,TxB/s:N,RxB/s:N"` or `msg="interface_name:PORT1,status:2500M/Full,..."`).
+The four Zyxel APs (`Zyxel-Stairs`, `Zyxel-Office`, `Zyxel-MarkBedroom`, `Zyxel-Garden`) are Nebula cloud-managed: they have no SNMP and no metrics endpoint, but they send their log to VictoriaLogs over syslog, and every 15 seconds or so it includes a system snapshot (`note="SYSTEM STATUS"`, `msg="cpu:6,memory:46,sessions:46,uptime:20:54:40"`) and a line per radio interface and Ethernet port (`note="INTERFACE STATISTICS"`, `msg="interface_name:wlan-2-1,status:Up,...,TxB/s:N,RxB/s:N"` or `msg="interface_name:PORT1,status:2500M/Full,..."`).
 
 `vmalert-logs`, a second vmalert instance whose datasource is VictoriaLogs (vmalert queries a single datasource), turns those lines into metrics every minute with the LogsQL recording rules (type `vlogs`) in `server/victoriaMetrics/vmalert/logs-rules/zyxel.rules.yml`, taking each AP's newest line of the minute, and writes them to VictoriaMetrics. Each series has an `ap` label (the hostname without `Zyxel-`) and a `stats_result` label that vmalert adds:
 

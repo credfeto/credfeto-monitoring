@@ -60,6 +60,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Client install.sh adds the Arch fleet telegraf HTTP/1.1, hardening and write watchdog (#98)
 - vmalert - DiskNotReporting alert when a filesystem stops reporting while host is up
 ### Changed
+- SNMP: the bedroom switch (192.168.10.5) is now host mikrotik-markbedroom (#105)
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
 - The MCP servers use `:latest` images, and Watchtower (`WATCHTOWER_SCHEDULE`) keeps them up to date
