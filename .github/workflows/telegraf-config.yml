@@ -33,7 +33,7 @@ jobs:
       # telegraf:latest is deliberately unpinned (owner-approved exception to version pinning):
       # hosts install the newest Telegraf release, so options it removes must fail here first.
       # inputs.smart will not initialise without smartctl, so the check image adds the same
-      # SMART tools install.sh puts on hosts before configure.sh runs its own config check.
+      # SMART tools install.sh puts on hosts before it runs its own config check.
       - name: "Build Telegraf check image"
         shell: bash
         run: |

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Sourced by install.sh and configure.sh: builds, validates and installs
+# Sourced by install.sh: builds, validates and installs
 # /etc/sudoers.d/telegraf-smart, the rule that lets telegraf run the read-only
 # smartctl queries inputs.smart needs. The caller provides die, info, success
 # and work_dir (a private temporary directory).
@@ -43,7 +43,7 @@ require_root_controlled_path() {
 
 # Resolved against a fixed system PATH rather than the caller's, so a
 # user-writable directory early in the caller's PATH cannot end up trusted.
-# configure.sh's SYSTEM_PATH is the same list and must be kept matching it.
+# install.sh's SYSTEM_PATH is the same list and must be kept matching it.
 resolve_system_command() (
     PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
     command -v "$1"

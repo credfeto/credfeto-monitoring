@@ -2,6 +2,11 @@
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TELEGRAF_CONF_SRC="${SCRIPT_DIR}/telegraf.conf"
+TELEGRAF_CONF_DEST="/etc/telegraf/telegraf.conf"
+TELEGRAF_DEFAULTS="/etc/default/telegraf"
+# smart-sudoers.sh's resolve_system_command uses the same list and must match it.
+SYSTEM_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 die() {
     if [ -t 2 ]; then
@@ -28,8 +33,9 @@ info() {
     fi
 }
 
-# The telegraf SMART sudoers rule is shared with configure.sh, which regenerates
-# it when the installed copy no longer passes visudo.
+# The telegraf SMART sudoers rule is built, validated with visudo and installed
+# by smart-sudoers.sh on every run, so an installed rule that no longer passes
+# visudo (for example after the host switched to sudo-rs) is replaced.
 # shellcheck source-path=SCRIPTDIR source=smart-sudoers.sh
 . "${SCRIPT_DIR}/smart-sudoers.sh"
 
@@ -203,7 +209,8 @@ install_if_changed() {
 # - telegraf-write-watchdog (+ .service, .timer): restarts telegraf when its
 #   writes have failed for most of the last 5 minutes, rate-limited.
 # Idempotent: files are copied only when they differ, systemd is reloaded only
-# when something changed, and telegraf is restarted only when a drop-in did.
+# when something changed, and telegraf is restarted (by manage_service, once,
+# together with any configuration change) only when a drop-in did.
 install_telegraf_reliability() {
     if [ ! -d /run/systemd/system ]; then
         info "systemd is not running, skipping the telegraf reliability drop-ins and watchdog."
@@ -213,7 +220,6 @@ install_telegraf_reliability() {
     info "Installing telegraf reliability drop-ins and write watchdog..."
     systemd_source="${SCRIPT_DIR}/systemd"
     reliability_changed=0
-    telegraf_restart_needed=0
 
     sudo install -d -o root -g root -m 0755 /etc/systemd/system/telegraf.service.d
     for drop_in in 10-http1.conf hardening.conf; do
@@ -243,16 +249,140 @@ install_telegraf_reliability() {
         sudo systemctl restart telegraf-write-watchdog.timer
     fi
 
-    if [ "${telegraf_restart_needed}" -eq 1 ] && systemctl is-active --quiet telegraf; then
-        info "telegraf drop-ins changed, restarting telegraf..."
-        sudo systemctl restart telegraf
-    fi
-
     if [ "${reliability_changed}" -eq 1 ]; then
         success "telegraf reliability drop-ins and watchdog installed."
     else
         info "telegraf reliability drop-ins and watchdog already up to date, skipping."
     fi
+}
+
+# The configuration step (validate and deploy telegraf.conf, then start or
+# restart the service only when something changed) runs at the end of every
+# install, so one command brings a host fully up to date.
+# The checks run with a fixed system PATH rather than the invoking user's, so
+# a user-writable directory early in that PATH cannot change what is found.
+run_with_system_path() (
+    PATH="${SYSTEM_PATH}"
+    "$@"
+)
+
+system_command_exists() {
+    run_with_system_path command -v "$1" >/dev/null 2>&1
+}
+
+# install_telegraf_smart_sudoers has run by now, so smartctl and a rule that
+# passed visudo are in place; inputs.smart fails the config check without them.
+require_smart_prerequisites() {
+    if ! system_command_exists smartctl; then
+        die "smartctl not found after installing smartmontools."
+    fi
+    if ! sudo test -f /etc/sudoers.d/telegraf-smart; then
+        die "/etc/sudoers.d/telegraf-smart was not installed."
+    fi
+}
+
+validate_config() {
+    info "Validating Telegraf configuration..."
+
+    if [ ! -f "${TELEGRAF_CONF_SRC}" ]; then
+        die "telegraf.conf not found at ${TELEGRAF_CONF_SRC}"
+    fi
+
+    if ! system_command_exists telegraf; then
+        die "telegraf not found after installing it."
+    fi
+
+    require_smart_prerequisites
+
+    if ! check_output="$(run_with_system_path telegraf config check --config "${TELEGRAF_CONF_SRC}" 2>&1)"; then
+        die "Telegraf rejected ${TELEGRAF_CONF_SRC}:
+${check_output}"
+    fi
+
+    success "Configuration is valid."
+}
+
+deploy_config() {
+    info "Deploying Telegraf configuration..."
+
+    if cmp -s "${TELEGRAF_CONF_SRC}" "${TELEGRAF_CONF_DEST}" 2>/dev/null; then
+        info "Configuration unchanged, skipping deploy."
+        return 0
+    fi
+
+    sudo install -o root -g root -m 0644 "${TELEGRAF_CONF_SRC}" "${TELEGRAF_CONF_DEST}" || die "Failed to deploy configuration to ${TELEGRAF_CONF_DEST}"
+    success "Configuration deployed to ${TELEGRAF_CONF_DEST}"
+    return 1
+}
+
+# These run as if conditions, where set -e is suspended, so a failed sudo read
+# must die explicitly rather than be mistaken for a negative answer.
+defaults_file_defines_opts() {
+    defaults_content="$(sudo cat "${TELEGRAF_DEFAULTS}")" || die "Failed to read ${TELEGRAF_DEFAULTS}"
+    printf '%s\n' "${defaults_content}" | grep -Eq '^[[:space:]]*(export[[:space:]]+)?TELEGRAF_OPTS='
+}
+
+defaults_file_lacks_trailing_newline() {
+    last_char="$(sudo tail -c 1 "${TELEGRAF_DEFAULTS}")" || die "Failed to read ${TELEGRAF_DEFAULTS}"
+    [ -n "${last_char}" ]
+}
+
+create_empty_defaults_file() {
+    info "Creating ${TELEGRAF_DEFAULTS}..."
+    sudo install -o root -g root -m 0644 /dev/null "${TELEGRAF_DEFAULTS}" || die "Failed to create ${TELEGRAF_DEFAULTS}"
+}
+
+# Appending via tee -a keeps the existing file's ownership and permissions.
+append_opts_to_defaults_file() {
+    info "Adding TELEGRAF_OPTS to ${TELEGRAF_DEFAULTS}..."
+    if defaults_file_lacks_trailing_newline; then
+        printf '\n' | sudo tee -a "${TELEGRAF_DEFAULTS}" > /dev/null || die "Failed to update ${TELEGRAF_DEFAULTS}"
+    fi
+    printf 'TELEGRAF_OPTS=""\n' | sudo tee -a "${TELEGRAF_DEFAULTS}" > /dev/null || die "Failed to update ${TELEGRAF_DEFAULTS}"
+    success "Added TELEGRAF_OPTS to ${TELEGRAF_DEFAULTS}"
+}
+
+# The InfluxData package unit expands $TELEGRAF_OPTS from this file and systemd
+# warns on every start when it is undefined; the Arch unit references neither.
+ensure_defaults_file() {
+    if ! systemctl cat telegraf 2>/dev/null | grep -q "EnvironmentFile=-*${TELEGRAF_DEFAULTS}"; then
+        info "Telegraf unit does not read ${TELEGRAF_DEFAULTS}, skipping defaults file."
+        return 0
+    fi
+
+    if [ ! -e "${TELEGRAF_DEFAULTS}" ]; then
+        create_empty_defaults_file
+    elif defaults_file_defines_opts; then
+        info "${TELEGRAF_DEFAULTS} already defines TELEGRAF_OPTS, leaving it unchanged."
+        return 0
+    fi
+
+    append_opts_to_defaults_file
+    return 1
+}
+
+manage_service() {
+    config_changed="$1"
+
+    if [ ! -d /run/systemd/system ]; then
+        info "systemd is not running, skipping the Telegraf service step."
+        return 0
+    fi
+
+    info "Enabling Telegraf service..."
+    sudo systemctl enable telegraf
+
+    if [ "${config_changed}" = "1" ] || [ "${telegraf_restart_needed}" = "1" ]; then
+        info "Configuration or systemd drop-ins changed, restarting Telegraf..."
+        sudo systemctl restart telegraf
+    elif ! sudo systemctl is-active --quiet telegraf; then
+        info "Telegraf not running, starting..."
+        sudo systemctl start telegraf
+    else
+        info "Telegraf already running with unchanged config, skipping restart."
+    fi
+
+    success "Telegraf service is active."
 }
 
 main() {
@@ -261,11 +391,21 @@ main() {
     work_dir=$(mktemp -d)
     trap 'rm -rf "${work_dir}"' EXIT
 
+    telegraf_restart_needed=0
+    config_changed=0
+
     detect_and_install
     install_telegraf_smart_sudoers
     add_telegraf_to_docker_group
     install_telegraf_reliability
-    success "Telegraf installation complete."
+
+    validate_config
+    # set -e is suspended inside a function called on the left of ||, so the
+    # writes in these functions fail explicitly with || die.
+    deploy_config || config_changed=1
+    ensure_defaults_file || config_changed=1
+    manage_service "${config_changed}"
+    success "Telegraf installation and configuration complete."
 }
 
 main
