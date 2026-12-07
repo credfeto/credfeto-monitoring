@@ -40,6 +40,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
 - Telegraf internal input and vmalert warning when an input fails to gather (#68)
 ### Fixed
+- Telegraf SMART sudoers rule no longer keeps the classic-only Defaults line on sudo-rs hosts
 - ZyxelApRebooted no longer fires when a scheduled AP reboot resets the uptime twice - #93
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail

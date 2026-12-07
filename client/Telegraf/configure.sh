@@ -33,6 +33,11 @@ info() {
     fi
 }
 
+# The telegraf SMART sudoers rule is shared with install.sh, so a host whose
+# rule no longer passes visudo is repaired here with the same code.
+# shellcheck source-path=SCRIPTDIR source=smart-sudoers.sh
+. "${SCRIPT_DIR}/smart-sudoers.sh"
+
 # Returns true (0) when running inside a Claude Code Bash-tool session.
 # Claude Code sets CLAUDECODE=1 in every shell it spawns via the Bash tool;
 # that value is inherited by subprocesses (e.g. git hooks).
@@ -57,7 +62,8 @@ system_command_exists() {
 # answer on stdout so a failed sudo dies rather than reading as "missing".
 # install.sh writes the rule for the sudo installed at the time, so a host that
 # later switches to sudo-rs keeps a classic-only line that sudo-rs rejects;
-# visudo (which sudo-rs also ships) catches that as "invalid".
+# visudo (which sudo-rs also ships) catches that as "invalid", and
+# repair_smart_sudoers then rewrites the rule for the installed sudo.
 smart_sudoers_state() {
     sudo sh -c 'PATH="$2"; if [ ! -f "$1" ]; then echo missing; elif visudo -cf "$1" >/dev/null 2>&1; then echo valid; else echo invalid; fi' sh "${TELEGRAF_SMART_SUDOERS}" "${SYSTEM_PATH}"
 }
@@ -73,8 +79,24 @@ require_smart_prerequisites() {
     case "${sudoers_state}" in
         valid) ;;
         missing) die "${TELEGRAF_SMART_SUDOERS} not found; run ./install.sh first (it installs smartmontools, nvme-cli and the telegraf SMART sudoers rule)" ;;
-        *) die "${TELEGRAF_SMART_SUDOERS} failed visudo validation (for example after switching to sudo-rs); re-run ./install.sh to regenerate it for the installed sudo" ;;
+        *) repair_smart_sudoers ;;
     esac
+}
+
+# Rewrites an installed rule that fails visudo (for example after the host
+# switched to sudo-rs) with install.sh's own function, then checks it again.
+repair_smart_sudoers() {
+    info "${TELEGRAF_SMART_SUDOERS} failed visudo validation (for example after switching to sudo-rs), regenerating it..."
+    work_dir=$(mktemp -d)
+    trap 'rm -rf "${work_dir}"' EXIT
+    install_telegraf_smart_sudoers
+    rm -rf "${work_dir}"
+    trap - EXIT
+
+    sudoers_state="$(smart_sudoers_state)" || die "Failed to check ${TELEGRAF_SMART_SUDOERS}"
+    if [ "${sudoers_state}" != "valid" ]; then
+        die "${TELEGRAF_SMART_SUDOERS} still fails visudo validation after regenerating it; check it with sudo visudo -cf ${TELEGRAF_SMART_SUDOERS}"
+    fi
 }
 
 validate_config() {
