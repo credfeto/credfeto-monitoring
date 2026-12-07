@@ -40,6 +40,9 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
 - Telegraf internal input and vmalert warning when an input fails to gather (#68)
 ### Fixed
+- Telegraf SMART sudoers rule no longer keeps the classic-only Defaults line on sudo-rs hosts
+- Telegraf hardening drop-in no longer sets NoNewPrivileges, which stopped SMART's sudo gaining root
+- Telegraf `install.sh` now also validates and deploys telegraf.conf; `configure.sh` is removed
 - ZyxelApRebooted no longer fires when a scheduled AP reboot resets the uptime twice - #93
 - `./update` recreates vmauth-funfair, so a changed `vmauth/funfair.yml` applies after a pull
 - The egress script takes a lock and uses a unique temp file, so concurrent runs no longer fail
@@ -72,8 +75,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 ### Deployment Changes
 - The firewall starts in observation mode: check the unmatched logs, then enable enforcing in `.env`
 - Before updating, add the three MCP auth tokens to `.env`, then the Bearer header to every MCP client
-- On each monitored host re-run `client/Telegraf/install.sh` before `configure.sh`
-- Re-run `install.sh` after a host switches to sudo-rs (e.g. Ubuntu 26.04)
+- On each monitored host run `git pull` then `client/Telegraf/install.sh` (it now also configures)
 
 <!--
 Releases that have at least been deployed to staging, BUT NOT necessarily released to live.  Changes should be moved from [Unreleased] into here as they are merged into the appropriate release branch

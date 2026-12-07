@@ -2,6 +2,11 @@
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+TELEGRAF_CONF_SRC="${SCRIPT_DIR}/telegraf.conf"
+TELEGRAF_CONF_DEST="/etc/telegraf/telegraf.conf"
+TELEGRAF_DEFAULTS="/etc/default/telegraf"
+# smart-sudoers.sh's resolve_system_command uses the same list and must match it.
+SYSTEM_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 die() {
     if [ -t 2 ]; then
@@ -27,6 +32,12 @@ info() {
         printf '\n→ %s\n' "$*"
     fi
 }
+
+# The telegraf SMART sudoers rule is built, validated with visudo and installed
+# by smart-sudoers.sh on every run, so an installed rule that no longer passes
+# visudo (for example after the host switched to sudo-rs) is replaced.
+# shellcheck source-path=SCRIPTDIR source=smart-sudoers.sh
+. "${SCRIPT_DIR}/smart-sudoers.sh"
 
 # Returns true (0) when running inside a Claude Code Bash-tool session.
 # Claude Code sets CLAUDECODE=1 in every shell it spawns via the Bash tool;
@@ -172,166 +183,6 @@ add_telegraf_to_docker_group() {
     fi
 }
 
-# Only plain absolute paths are allowed into the sudoers rule: whitespace,
-# commas, wildcards, colons, backslashes and similar are sudoers syntax and
-# could widen the rule beyond the single binary intended.
-require_sudoers_safe_path() {
-    case "$1" in
-        /*) ;;
-        *) die "Refusing to add non-absolute path to sudoers: $1" ;;
-    esac
-    case "$1" in
-        *[!/._+0-9A-Za-z-]*) die "Refusing to add path with unsafe characters to sudoers: $1" ;;
-    esac
-}
-
-# A NOPASSWD rule is only as safe as the file it names: anyone who can replace
-# that file, or any directory above it, gains root on the next Telegraf poll
-# (on Debian, for example, the staff group can write /usr/local/sbin). So the
-# file and every directory up to / must be owned by root and writable by
-# nobody else. A symlink's own mode is always 777 and is never used, so only
-# its owner is checked; collect_smartctl_paths adds its canonical target too, so
-# that target's own chain is checked as well.
-require_root_controlled_path() {
-    checked_path="$1"
-    while :; do
-        owner_and_mode=$(stat -c '%u %a' "${checked_path}") || die "Cannot read the owner and mode of ${checked_path}."
-        if [ "${owner_and_mode%% *}" != "0" ]; then
-            die "Refusing to add $1 to sudoers: ${checked_path} is not owned by root."
-        fi
-        if [ ! -L "${checked_path}" ] && [ $((0${owner_and_mode#* } & 022)) -ne 0 ]; then
-            die "Refusing to add $1 to sudoers: ${checked_path} is writable by its group or by others."
-        fi
-        if [ "${checked_path}" = "/" ]; then
-            return 0
-        fi
-        checked_path=$(dirname "${checked_path}")
-    done
-}
-
-# Resolved against a fixed system PATH rather than the caller's, so a
-# user-writable directory early in the caller's PATH cannot end up trusted.
-# configure.sh's SYSTEM_PATH is the same list and must be kept matching it.
-resolve_system_command() (
-    PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
-    command -v "$1"
-)
-
-# Adds a path to smartctl_paths once, after the sudoers safety checks.
-add_smartctl_path() {
-    require_sudoers_safe_path "$1"
-    require_root_controlled_path "$1"
-    case " ${smartctl_paths} " in
-        *" $1 "*) ;;
-        *) smartctl_paths="${smartctl_paths:+${smartctl_paths} }$1" ;;
-    esac
-}
-
-# Telegraf runs `sudo -n` with the smartctl its own service PATH finds, which
-# can differ from the one resolved here (on merged-sbin systems such as Arch,
-# /usr/sbin is a symlink to /usr/bin, so either may be found). Classic sudo
-# matches by inode, but sudo-rs or stricter matching may compare the path, so
-# the rule lists every path that reaches the same binary: the resolved one,
-# its canonical target, and /usr/bin and /usr/sbin when they lead to it.
-collect_smartctl_paths() {
-    smartctl_paths=""
-    resolved_path=$(resolve_system_command smartctl) || die "smartctl not found after installing smartmontools."
-    canonical_path=$(readlink -f "${resolved_path}") || die "Cannot resolve the real path of ${resolved_path}."
-    add_smartctl_path "${resolved_path}"
-    add_smartctl_path "${canonical_path}"
-    for alternative_path in /usr/bin/smartctl /usr/sbin/smartctl; do
-        if [ -e "${alternative_path}" ] && [ "$(readlink -f "${alternative_path}")" = "${canonical_path}" ]; then
-            add_smartctl_path "${alternative_path}"
-        fi
-    done
-}
-
-# Prints one Cmnd_Alias entry, preceded by the comma and line continuation
-# that end the previous entry, and counts it.
-append_sudoers_command() {
-    if [ "${command_count}" -gt 0 ]; then
-        printf ', \\\n    '
-    fi
-    printf '%s' "$1"
-    command_count=$((command_count + 1))
-}
-
-# sudo-rs (Ubuntu 26.04's default sudo) prints "sudo-rs <version>" as the first
-# line of --version. Anything else, including no output, is treated as classic
-# sudo, whose sudoers syntax is the superset.
-is_sudo_rs() {
-    case "$(sudo --version 2>/dev/null | head -n 1)" in
-        sudo-rs*) return 0 ;;
-        *) return 1 ;;
-    esac
-}
-
-install_telegraf_smart_sudoers() {
-    info "Granting telegraf passwordless sudo for read-only smartctl queries..."
-
-    sudoers_path="/etc/sudoers.d/telegraf-smart"
-    collect_smartctl_paths
-
-    # Each entry is the exact argv Telegraf's inputs.smart runs (`sudo -n` plus
-    # the scans and the per-device query), so telegraf cannot use sudo to run
-    # smartctl self-tests or --set, or nvme-cli's format/sanitize/write.
-    # - nvme is left out: inputs.smart only runs it when enable_extensions is
-    #   set, which telegraf.conf does not do.
-    # - Every device is listed by exact path, with no `*`, `?` or bracket
-    #   class: classic sudo wildcards match across spaces (so `/dev/*` would
-    #   also allow extra options after the device path), and sudo-rs compares
-    #   bracket classes literally, so they would never match a real disk.
-    # - Line breaks come only after a comma, because sudo-rs 0.2.13 cannot
-    #   continue a line in the middle of one command's arguments.
-    # - `=` must be escaped in sudoers command arguments.
-    # - The Defaults! line stops sudo writing a log entry and a PAM session
-    #   for every poll, as the inputs.smart README recommends. It is left out
-    #   under sudo-rs, which has none of these settings and fails visudo -c on
-    #   them; sudo-rs has no equivalent until 0.2.15's !log_allowed.
-    # - sudo-rs refuses a list of more than 127 items, so under sudo-rs the
-    #   entry count is checked below: each smartctl path adds 44 (2 scans +
-    #   26 sd + 16 nvme), and the usual one or two paths stay well under it.
-    #   Classic sudo has no such limit, so the check is skipped there.
-    candidate="${work_dir}/telegraf-smart.sudoers"
-    command_count=0
-    {
-        printf '%s\n' "# Installed by credfeto-monitoring client/Telegraf/install.sh: read-only"
-        printf '%s\n' "# smartctl queries for Telegraf's inputs.smart (use_sudo = true)."
-        printf '%s' "Cmnd_Alias TELEGRAF_SMARTCTL = "
-        for smartctl_path in ${smartctl_paths}; do
-            smartctl_query="${smartctl_path} --info --health --attributes --tolerance\\=verypermissive -n standby --format\\=brief"
-            append_sudoers_command "${smartctl_path} --scan"
-            append_sudoers_command "${smartctl_path} --scan --device\\=nvme"
-            for letter in a b c d e f g h i j k l m n o p q r s t u v w x y z; do
-                append_sudoers_command "${smartctl_query} /dev/sd${letter}"
-            done
-            nvme_index=0
-            while [ "${nvme_index}" -le 15 ]; do
-                append_sudoers_command "${smartctl_query} /dev/nvme${nvme_index}"
-                nvme_index=$((nvme_index + 1))
-            done
-        done
-        printf '\n%s\n' "telegraf ALL=(root) NOPASSWD: TELEGRAF_SMARTCTL"
-        if ! is_sudo_rs; then
-            printf '%s\n' "Defaults!TELEGRAF_SMARTCTL !logfile, !syslog, !pam_session"
-        fi
-    } > "${candidate}"
-
-    if [ "${command_count}" -gt 127 ] && is_sudo_rs; then
-        die "Generated sudoers rule has ${command_count} commands, over sudo-rs's 127-item limit (smartctl paths: ${smartctl_paths})."
-    fi
-
-    # The installed file is readable by root only, so the comparison runs as root.
-    if sudo cmp -s "${candidate}" "${sudoers_path}"; then
-        info "telegraf SMART sudoers rule already up to date, skipping."
-        return
-    fi
-
-    sudo visudo -cf "${candidate}" > /dev/null || die "Generated sudoers rule failed visudo validation."
-    sudo install -o root -g root -m 0440 "${candidate}" "${sudoers_path}"
-    success "Installed ${sudoers_path}."
-}
-
 # Installs SOURCE as DEST with MODE when DEST differs (or is missing), and
 # records that something changed in reliability_changed (and, for the telegraf
 # drop-ins, in telegraf_restart_needed). Compared as root, so a root-only
@@ -358,7 +209,8 @@ install_if_changed() {
 # - telegraf-write-watchdog (+ .service, .timer): restarts telegraf when its
 #   writes have failed for most of the last 5 minutes, rate-limited.
 # Idempotent: files are copied only when they differ, systemd is reloaded only
-# when something changed, and telegraf is restarted only when a drop-in did.
+# when something changed, and telegraf is restarted (by manage_service, once,
+# together with any configuration change) only when a drop-in did.
 install_telegraf_reliability() {
     if [ ! -d /run/systemd/system ]; then
         info "systemd is not running, skipping the telegraf reliability drop-ins and watchdog."
@@ -368,7 +220,6 @@ install_telegraf_reliability() {
     info "Installing telegraf reliability drop-ins and write watchdog..."
     systemd_source="${SCRIPT_DIR}/systemd"
     reliability_changed=0
-    telegraf_restart_needed=0
 
     sudo install -d -o root -g root -m 0755 /etc/systemd/system/telegraf.service.d
     for drop_in in 10-http1.conf hardening.conf; do
@@ -398,16 +249,140 @@ install_telegraf_reliability() {
         sudo systemctl restart telegraf-write-watchdog.timer
     fi
 
-    if [ "${telegraf_restart_needed}" -eq 1 ] && systemctl is-active --quiet telegraf; then
-        info "telegraf drop-ins changed, restarting telegraf..."
-        sudo systemctl restart telegraf
-    fi
-
     if [ "${reliability_changed}" -eq 1 ]; then
         success "telegraf reliability drop-ins and watchdog installed."
     else
         info "telegraf reliability drop-ins and watchdog already up to date, skipping."
     fi
+}
+
+# The configuration step (validate and deploy telegraf.conf, then start or
+# restart the service only when something changed) runs at the end of every
+# install, so one command brings a host fully up to date.
+# The checks run with a fixed system PATH rather than the invoking user's, so
+# a user-writable directory early in that PATH cannot change what is found.
+run_with_system_path() (
+    PATH="${SYSTEM_PATH}"
+    "$@"
+)
+
+system_command_exists() {
+    run_with_system_path command -v "$1" >/dev/null 2>&1
+}
+
+# install_telegraf_smart_sudoers has run by now, so smartctl and a rule that
+# passed visudo are in place; inputs.smart fails the config check without them.
+require_smart_prerequisites() {
+    if ! system_command_exists smartctl; then
+        die "smartctl not found after installing smartmontools."
+    fi
+    if ! sudo test -f /etc/sudoers.d/telegraf-smart; then
+        die "/etc/sudoers.d/telegraf-smart was not installed."
+    fi
+}
+
+validate_config() {
+    info "Validating Telegraf configuration..."
+
+    if [ ! -f "${TELEGRAF_CONF_SRC}" ]; then
+        die "telegraf.conf not found at ${TELEGRAF_CONF_SRC}"
+    fi
+
+    if ! system_command_exists telegraf; then
+        die "telegraf not found after installing it."
+    fi
+
+    require_smart_prerequisites
+
+    if ! check_output="$(run_with_system_path telegraf config check --config "${TELEGRAF_CONF_SRC}" 2>&1)"; then
+        die "Telegraf rejected ${TELEGRAF_CONF_SRC}:
+${check_output}"
+    fi
+
+    success "Configuration is valid."
+}
+
+deploy_config() {
+    info "Deploying Telegraf configuration..."
+
+    if cmp -s "${TELEGRAF_CONF_SRC}" "${TELEGRAF_CONF_DEST}" 2>/dev/null; then
+        info "Configuration unchanged, skipping deploy."
+        return 0
+    fi
+
+    sudo install -o root -g root -m 0644 "${TELEGRAF_CONF_SRC}" "${TELEGRAF_CONF_DEST}" || die "Failed to deploy configuration to ${TELEGRAF_CONF_DEST}"
+    success "Configuration deployed to ${TELEGRAF_CONF_DEST}"
+    return 1
+}
+
+# These run as if conditions, where set -e is suspended, so a failed sudo read
+# must die explicitly rather than be mistaken for a negative answer.
+defaults_file_defines_opts() {
+    defaults_content="$(sudo cat "${TELEGRAF_DEFAULTS}")" || die "Failed to read ${TELEGRAF_DEFAULTS}"
+    printf '%s\n' "${defaults_content}" | grep -Eq '^[[:space:]]*(export[[:space:]]+)?TELEGRAF_OPTS='
+}
+
+defaults_file_lacks_trailing_newline() {
+    last_char="$(sudo tail -c 1 "${TELEGRAF_DEFAULTS}")" || die "Failed to read ${TELEGRAF_DEFAULTS}"
+    [ -n "${last_char}" ]
+}
+
+create_empty_defaults_file() {
+    info "Creating ${TELEGRAF_DEFAULTS}..."
+    sudo install -o root -g root -m 0644 /dev/null "${TELEGRAF_DEFAULTS}" || die "Failed to create ${TELEGRAF_DEFAULTS}"
+}
+
+# Appending via tee -a keeps the existing file's ownership and permissions.
+append_opts_to_defaults_file() {
+    info "Adding TELEGRAF_OPTS to ${TELEGRAF_DEFAULTS}..."
+    if defaults_file_lacks_trailing_newline; then
+        printf '\n' | sudo tee -a "${TELEGRAF_DEFAULTS}" > /dev/null || die "Failed to update ${TELEGRAF_DEFAULTS}"
+    fi
+    printf 'TELEGRAF_OPTS=""\n' | sudo tee -a "${TELEGRAF_DEFAULTS}" > /dev/null || die "Failed to update ${TELEGRAF_DEFAULTS}"
+    success "Added TELEGRAF_OPTS to ${TELEGRAF_DEFAULTS}"
+}
+
+# The InfluxData package unit expands $TELEGRAF_OPTS from this file and systemd
+# warns on every start when it is undefined; the Arch unit references neither.
+ensure_defaults_file() {
+    if ! systemctl cat telegraf 2>/dev/null | grep -q "EnvironmentFile=-*${TELEGRAF_DEFAULTS}"; then
+        info "Telegraf unit does not read ${TELEGRAF_DEFAULTS}, skipping defaults file."
+        return 0
+    fi
+
+    if [ ! -e "${TELEGRAF_DEFAULTS}" ]; then
+        create_empty_defaults_file
+    elif defaults_file_defines_opts; then
+        info "${TELEGRAF_DEFAULTS} already defines TELEGRAF_OPTS, leaving it unchanged."
+        return 0
+    fi
+
+    append_opts_to_defaults_file
+    return 1
+}
+
+manage_service() {
+    config_changed="$1"
+
+    if [ ! -d /run/systemd/system ]; then
+        info "systemd is not running, skipping the Telegraf service step."
+        return 0
+    fi
+
+    info "Enabling Telegraf service..."
+    sudo systemctl enable telegraf
+
+    if [ "${config_changed}" = "1" ] || [ "${telegraf_restart_needed}" = "1" ]; then
+        info "Configuration or systemd drop-ins changed, restarting Telegraf..."
+        sudo systemctl restart telegraf
+    elif ! sudo systemctl is-active --quiet telegraf; then
+        info "Telegraf not running, starting..."
+        sudo systemctl start telegraf
+    else
+        info "Telegraf already running with unchanged config, skipping restart."
+    fi
+
+    success "Telegraf service is active."
 }
 
 main() {
@@ -416,11 +391,21 @@ main() {
     work_dir=$(mktemp -d)
     trap 'rm -rf "${work_dir}"' EXIT
 
+    telegraf_restart_needed=0
+    config_changed=0
+
     detect_and_install
     install_telegraf_smart_sudoers
     add_telegraf_to_docker_group
     install_telegraf_reliability
-    success "Telegraf installation complete."
+
+    validate_config
+    # set -e is suspended inside a function called on the left of ||, so the
+    # writes in these functions fail explicitly with || die.
+    deploy_config || config_changed=1
+    ensure_defaults_file || config_changed=1
+    manage_service "${config_changed}"
+    success "Telegraf installation and configuration complete."
 }
 
 main
