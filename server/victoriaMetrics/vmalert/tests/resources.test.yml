@@ -217,3 +217,44 @@ tests:
         groupname: resources
         alertname: DiskNotReporting
         exp_alerts: []
+  # Pseudo-filesystems from a host on an older client config: a snapd mount
+  # namespace (nsfs) and efivars stop reporting along with a real /mnt/data,
+  # and a squashfs snap sits at 100%. Only /mnt/data may fire.
+  - interval: 5m
+    input_series:
+      - series: 'disk_used_percent{host="pseudo.lan",path="/",device="sda2",fstype="ext4",mode="rw"}'
+        values: "30x320"
+      - series: 'disk_used_percent{host="pseudo.lan",path="/mnt/data",device="sdb1",fstype="ext4",mode="rw"}'
+        values: "40x12"
+      - series: 'disk_used_percent{host="pseudo.lan",path="/run/snapd/ns/x.mnt",device="nsfs",fstype="nsfs",mode="rw"}'
+        values: "0x12"
+      - series: 'disk_used_percent{host="pseudo.lan",path="/sys/firmware/efi/efivars",device="efivarfs",fstype="efivarfs",mode="rw"}'
+        values: "20x12"
+      - series: 'disk_used_percent{host="pseudo.lan",path="/snap/core22/1234",device="loop0",fstype="squashfs",mode="ro"}'
+        values: "100x320"
+      - series: 'host:metrics_stale_seconds{host="pseudo.lan"}'
+        values: "10x320"
+    alert_rule_test:
+      - eval_time: 3h
+        groupname: resources
+        alertname: DiskNotReporting
+        exp_alerts:
+          - exp_labels:
+              host: pseudo.lan
+              path: /mnt/data
+              severity: warning
+            exp_annotations:
+              summary: "Disk /mnt/data on pseudo.lan has stopped reporting"
+              description: >-
+                /mnt/data on pseudo.lan has sent no disk usage data while the
+                host is still reporting; the filesystem may have failed or been unmounted.
+                This alert clears by itself 24 hours after the last sample even if the
+                filesystem is still missing, so a resolved notification does not mean it came back.
+      - eval_time: 3h
+        groupname: resources
+        alertname: DiskSpaceLow
+        exp_alerts: []
+      - eval_time: 3h
+        groupname: resources
+        alertname: DiskFillingFast
+        exp_alerts: []
