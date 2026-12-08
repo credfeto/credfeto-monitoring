@@ -4,7 +4,13 @@ groups:
     interval: 5m
     rules:
       - alert: DiskSpaceLow
-        expr: disk_used_percent > 85
+        # Every disk rule here leaves out pseudo-filesystems (snap mount
+        # namespaces, squashfs snaps, efivars, overlays and the like), which
+        # come and go and hold no data. Keep the fstype list in step with
+        # ignore_fs in [[inputs.disk]] of client/Telegraf/telegraf.conf, so a
+        # host on an older client config does not alert on them either.
+        expr: |
+          disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"} > 85
         for: 10m
         labels:
           severity: warning
@@ -20,9 +26,18 @@ groups:
         # new series, so `mode` is ignored and a full 48h of history is
         # required; only disks already at least half full can fire.
         expr: |
-          max without (mode) (predict_linear(disk_used_percent[48h], 7 * 86400)) > 100
-            and max without (mode) (disk_used_percent offset 48h) > 0
-            and max without (mode) (disk_used_percent) > 50
+          max without (mode) (
+            predict_linear(
+              disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}[48h],
+              7 * 86400
+            )
+          ) > 100
+            and max without (mode) (
+              disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"} offset 48h
+            ) > 0
+            and max without (mode) (
+              disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}
+            ) > 50
         for: 1h
         labels:
           severity: warning
@@ -38,11 +53,23 @@ groups:
         # one-off step, such as an image pull, from firing: once the pull
         # ends, usage is flat and the condition clears before `for` is met.
         expr: |
-          max without (mode) (disk_used_percent) > 90
+          max without (mode) (
+            disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}
+          ) > 90
           or (
-            max without (mode) (predict_linear(disk_used_percent[1h], 4 * 3600)) > 100
-              and max without (mode) (disk_used_percent - disk_used_percent offset 10m) > 0
-              and max without (mode) (disk_used_percent offset 1h) > 0
+            max without (mode) (
+              predict_linear(
+                disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}[1h],
+                4 * 3600
+              )
+            ) > 100
+              and max without (mode) (
+                disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"} -
+                disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"} offset 10m
+              ) > 0
+              and max without (mode) (
+                disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"} offset 1h
+              ) > 0
           )
         for: 10m
         labels:
@@ -63,9 +90,15 @@ groups:
         # HostNotReporting, and for: 10m rides out a reboot or brief gap.
         expr: |
           (
-            max by (host, path) (last_over_time(disk_used_percent[24h]))
+            max by (host, path) (
+              last_over_time(
+                disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}[24h]
+              )
+            )
             unless
-            max by (host, path) (disk_used_percent)
+            max by (host, path) (
+              disk_used_percent{fstype!~"nsfs|efivarfs|squashfs|tmpfs|devtmpfs|devfs|overlay|aufs|iso9660", path!~"/run/snapd/.*|/snap/.*|/sys/.*"}
+            )
           )
           and on (host) (host:metrics_stale_seconds < 300)
         for: 10m

@@ -62,6 +62,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - vmalert: ContainerRestartLooping sums resets across container_status series so it can fire - #67
 - Client install.sh adds the Arch fleet telegraf HTTP/1.1, hardening and write watchdog (#98)
 - vmalert - DiskNotReporting alert when a filesystem stops reporting while host is up
+- Disk alerts ignore pseudo-filesystems (snap, efivarfs, overlay), matching client ignore_fs - #110
 ### Changed
 - SNMP: the bedroom switch (192.168.10.5) is now host mikrotik-markbedroom (#105)
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
