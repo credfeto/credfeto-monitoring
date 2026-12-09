@@ -49,6 +49,7 @@ jobs:
         run: |
           docker run --rm --network none \
             --volume "$GITHUB_WORKSPACE/client/Telegraf/telegraf.conf:/etc/telegraf/telegraf.conf:ro" \
+            --volume "$GITHUB_WORKSPACE/client/Telegraf/telegraf.d:/etc/telegraf/telegraf.d:ro" \
             --entrypoint telegraf \
             telegraf-config-check \
-            config check --config /etc/telegraf/telegraf.conf
+            config check --config /etc/telegraf/telegraf.conf --config-directory /etc/telegraf/telegraf.d

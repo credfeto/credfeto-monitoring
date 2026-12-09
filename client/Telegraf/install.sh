@@ -5,6 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 TELEGRAF_CONF_SRC="${SCRIPT_DIR}/telegraf.conf"
 TELEGRAF_CONF_DEST="/etc/telegraf/telegraf.conf"
 TELEGRAF_DEFAULTS="/etc/default/telegraf"
+TELEGRAF_DROPIN_SRC="${SCRIPT_DIR}/telegraf.d/docker.conf"
+TELEGRAF_DROPIN_DIR="/etc/telegraf/telegraf.d"
+TELEGRAF_DROPIN_DEST="${TELEGRAF_DROPIN_DIR}/docker.conf"
 # smart-sudoers.sh's resolve_system_command uses the same list and must match it.
 SYSTEM_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
@@ -281,11 +284,42 @@ require_smart_prerequisites() {
     fi
 }
 
+# Copies the drop-ins Telegraf will load after this run into a directory the
+# invoking user can read: every host *.conf as it is, plus the repo docker.conf
+# only when the host has none, because deploy_docker_dropin never replaces a
+# host's own copy.
+stage_config_directory() {
+    staged_dir="$1"
+    mkdir -m 0700 "${staged_dir}"
+
+    for host_conf in "${TELEGRAF_DROPIN_DIR}"/*.conf; do
+        if [ -f "${host_conf}" ]; then
+            host_conf_content="$(sudo cat "${host_conf}")" || die "Failed to read ${host_conf}"
+            printf '%s\n' "${host_conf_content}" > "${staged_dir}/${host_conf##*/}"
+        fi
+    done
+
+    # Checked as root as well, in case the directory is not readable by the
+    # invoking user and the loop above could not list it.
+    if [ ! -e "${staged_dir}/docker.conf" ]; then
+        if sudo test -e "${TELEGRAF_DROPIN_DEST}"; then
+            host_conf_content="$(sudo cat "${TELEGRAF_DROPIN_DEST}")" || die "Failed to read ${TELEGRAF_DROPIN_DEST}"
+            printf '%s\n' "${host_conf_content}" > "${staged_dir}/docker.conf"
+        else
+            cp "${TELEGRAF_DROPIN_SRC}" "${staged_dir}/docker.conf"
+        fi
+    fi
+}
+
 validate_config() {
     info "Validating Telegraf configuration..."
 
     if [ ! -f "${TELEGRAF_CONF_SRC}" ]; then
         die "telegraf.conf not found at ${TELEGRAF_CONF_SRC}"
+    fi
+
+    if [ ! -f "${TELEGRAF_DROPIN_SRC}" ]; then
+        die "docker.conf not found at ${TELEGRAF_DROPIN_SRC}"
     fi
 
     if ! system_command_exists telegraf; then
@@ -294,12 +328,64 @@ validate_config() {
 
     require_smart_prerequisites
 
-    if ! check_output="$(run_with_system_path telegraf config check --config "${TELEGRAF_CONF_SRC}" 2>&1)"; then
-        die "Telegraf rejected ${TELEGRAF_CONF_SRC}:
+    staged_dropin_dir="${work_dir}/telegraf.d"
+    stage_config_directory "${staged_dropin_dir}"
+
+    if ! check_output="$(run_with_system_path telegraf config check --config "${TELEGRAF_CONF_SRC}" --config-directory "${staged_dropin_dir}" 2>&1)"; then
+        die "Telegraf rejected ${TELEGRAF_CONF_SRC} with the drop-ins for ${TELEGRAF_DROPIN_DIR}:
 ${check_output}"
     fi
 
     success "Configuration is valid."
+}
+
+# Matches the flag in either spelling Telegraf accepts (-config-directory or
+# --config-directory), followed by a space or "=" and the drop-in directory.
+config_directory_flag_present() {
+    grep -Eq -e "-{1,2}config-directory([[:space:]]+|=)[\"']?/etc/telegraf/telegraf\\.d/?([\"'[:space:]]|\$)"
+}
+
+defaults_file_opts_load_config_directory() {
+    if ! printf '%s\n' "$1" | grep -q "EnvironmentFile=-*${TELEGRAF_DEFAULTS}"; then
+        return 1
+    fi
+    if ! sudo test -e "${TELEGRAF_DEFAULTS}"; then
+        return 1
+    fi
+    defaults_content="$(sudo cat "${TELEGRAF_DEFAULTS}")" || die "Failed to read ${TELEGRAF_DEFAULTS}"
+    printf '%s\n' "${defaults_content}" \
+        | grep -E '^[[:space:]]*(export[[:space:]]+)?TELEGRAF_OPTS=' \
+        | config_directory_flag_present
+}
+
+# Without the config directory the Docker input, which now lives only in
+# docker.conf, would vanish at the next restart with no error, so this stops
+# before anything under /etc/telegraf is changed. The unit is not rewritten:
+# on Arch it is owned by credfeto-setup-arch-vm's telegraf role.
+require_unit_loads_config_directory() {
+    if [ ! -d /run/systemd/system ]; then
+        info "systemd is not running, skipping the Telegraf unit config directory check."
+        return 0
+    fi
+
+    unit_file="$(systemctl show --property=FragmentPath --value telegraf)"
+    if [ -z "${unit_file}" ]; then
+        die "No telegraf systemd unit found after installing Telegraf."
+    fi
+
+    unit_content="$(systemctl cat telegraf 2>/dev/null)" || die "Failed to read the Telegraf unit ${unit_file}"
+    exec_start="$(printf '%s\n' "${unit_content}" | grep -E '^[[:space:]]*ExecStart=' || true)"
+
+    if printf '%s\n' "${exec_start}" | config_directory_flag_present; then
+        return 0
+    fi
+
+    if printf '%s\n' "${exec_start}" | grep -q 'TELEGRAF_OPTS' \
+        && defaults_file_opts_load_config_directory "${unit_content}"; then
+        return 0
+    fi
+
+    die "The Telegraf unit ${unit_file} does not load ${TELEGRAF_DROPIN_DIR}: its ExecStart must pass --config-directory ${TELEGRAF_DROPIN_DIR} (or TELEGRAF_OPTS in ${TELEGRAF_DEFAULTS} must supply it), or the Docker input in ${TELEGRAF_DROPIN_DEST} is never loaded."
 }
 
 deploy_config() {
@@ -312,6 +398,24 @@ deploy_config() {
 
     sudo install -o root -g root -m 0644 "${TELEGRAF_CONF_SRC}" "${TELEGRAF_CONF_DEST}" || die "Failed to deploy configuration to ${TELEGRAF_CONF_DEST}"
     success "Configuration deployed to ${TELEGRAF_CONF_DEST}"
+    return 1
+}
+
+# A host's own docker.conf is never replaced, so it survives every re-run.
+deploy_docker_dropin() {
+    info "Deploying the Docker input drop-in..."
+
+    if ! sudo test -d "${TELEGRAF_DROPIN_DIR}"; then
+        sudo install -d -o root -g root -m 0755 "${TELEGRAF_DROPIN_DIR}" || die "Failed to create ${TELEGRAF_DROPIN_DIR}"
+    fi
+
+    if sudo test -e "${TELEGRAF_DROPIN_DEST}"; then
+        info "${TELEGRAF_DROPIN_DEST} already exists, leaving the host's copy unchanged."
+        return 0
+    fi
+
+    sudo install -o root -g root -m 0644 "${TELEGRAF_DROPIN_SRC}" "${TELEGRAF_DROPIN_DEST}" || die "Failed to deploy ${TELEGRAF_DROPIN_DEST}"
+    success "Docker input drop-in deployed to ${TELEGRAF_DROPIN_DEST}"
     return 1
 }
 
@@ -400,9 +504,11 @@ main() {
     install_telegraf_reliability
 
     validate_config
+    require_unit_loads_config_directory
     # set -e is suspended inside a function called on the left of ||, so the
     # writes in these functions fail explicitly with || die.
     deploy_config || config_changed=1
+    deploy_docker_dropin || config_changed=1
     ensure_defaults_file || config_changed=1
     manage_service "${config_changed}"
     success "Telegraf installation and configuration complete."
