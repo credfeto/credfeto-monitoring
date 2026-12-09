@@ -235,14 +235,14 @@ The firewall keeps itself in step with the repo, like the zone sync on the DNS s
 
 ```sh
 cd client/Telegraf
-./install.sh  # installs Telegraf and the SMART tools, then validates and deploys telegraf.conf
+./install.sh  # installs Telegraf and the SMART tools, then validates and deploys telegraf.conf and telegraf.d/docker.conf
 ```
 
-`install.sh` is the one script for a host: it installs or updates Telegraf, `smartmontools` and `nvme-cli` (Ubuntu/Debian or Arch), the SMART sudoers rule and the systemd drop-ins, then validates and deploys `telegraf.conf` and starts or restarts the service only when something changed. Re-run it after every `git pull`; a second run changes nothing.
+`install.sh` is the one script for a host: it installs or updates Telegraf, `smartmontools` and `nvme-cli` (Ubuntu/Debian or Arch), the SMART sudoers rule and the systemd drop-ins, then validates and deploys `telegraf.conf` and the Docker input drop-in `telegraf.d/docker.conf` and starts or restarts the service only when something changed. Re-run it after every `git pull`; a second run changes nothing.
 
 On Ubuntu/Debian, installing smartmontools also enables `smartd`, which is left running; without a mail server its warnings go only to the journal, and on hosts with no SMART-capable disk, such as VMs with virtual disks, `smartd.service` may fail with "Unable to monitor any SMART enabled devices", which is harmless.
 
-`install.sh` checks `telegraf.conf` against the installed Telegraf (`telegraf config check`, available from Telegraf 1.32) before deploying it, and stops without touching `/etc/telegraf` or the service if Telegraf rejects the configuration. Pull requests that change `client/Telegraf/` run the same check against the latest Telegraf release.
+`install.sh` checks `telegraf.conf` together with the drop-ins Telegraf will load from `/etc/telegraf/telegraf.d` (`telegraf config check --config-directory`, available from Telegraf 1.32) before deploying it, and stops without touching `/etc/telegraf` or the service if Telegraf rejects the configuration. The drop-ins checked are the host's own `*.conf` files there, plus the repo `docker.conf` when the host has none. Pull requests that change `client/Telegraf/` run the same check, of `telegraf.conf` with `telegraf.d/`, against the latest Telegraf release.
 
 When the installed Telegraf systemd unit reads `/etc/default/telegraf` (as the InfluxData package unit does), `install.sh` creates that file with `TELEGRAF_OPTS=""` if it is missing, or appends `TELEGRAF_OPTS=""` if the file does not define the variable, so systemd stops warning about an unset variable on every start. An existing `TELEGRAF_OPTS` definition is never changed, and the service is restarted only when the file was created or updated.
 
@@ -251,6 +251,24 @@ On systemd hosts, `install.sh` also installs the same telegraf reliability fixes
 `install.sh` also installs `/etc/sudoers.d/telegraf-smart` (validated with `visudo`), which lets the `telegraf` user run through `sudo` only the read-only `smartctl` commands the SMART input uses: the device scans and the health and attribute query for each of `/dev/sda` to `/dev/sdz` and `/dev/nvme0` to `/dev/nvme15`, listed by exact path with no wildcards so the rule works under both classic `sudo` and `sudo-rs`. Each command is listed for every path that reaches the installed `smartctl` (for example both `/usr/bin/smartctl` and `/usr/sbin/smartctl` on Arch, where `/usr/sbin` links to `/usr/bin`), so the rule matches whichever one Telegraf's service `PATH` finds. It does not allow `nvme`, because the SMART input only runs it when `enable_extensions` is set. Under classic `sudo` it turns off sudo's log entry and PAM session for those commands so each poll does not add lines to the auth log; `sudo-rs` (the default on Ubuntu 26.04) has no such settings, so `install.sh` leaves that line out there and each poll is still logged. `sudo-rs` is recognised from `sudo --version` or from the installed `sudo` binary, and every generated rule is checked with `visudo` before it is installed: if `visudo` rejects the line, the rule is regenerated without it. Every run regenerates the rule and replaces an installed file that differs, so a rule that no longer passes `visudo` (for example after a host switches to `sudo-rs` on upgrading to Ubuntu 26.04) is repaired by the next `install.sh` run. Disks beyond `/dev/sdz` or `/dev/nvme15`, or that `smartctl --scan` reports under other names (for example hardware RAID `/dev/bus/N`), are refused by `sudo`, so Telegraf reports only `exit_status` 1 for them, with no health or wear data, and `SmartDataUnavailable` fires for each; extend the list in `install.sh` if a host needs more. The SMART input needs this to read disk health and wear, which it polls every 5 minutes rather than at the agent's normal interval.
 
 The Docker input keeps only the `com.docker.compose.project` and `com.docker.compose.service` container labels as tags; all other labels are dropped to avoid a new series every time a container is recreated.
+
+The Docker input lives in its own drop-in, `client/Telegraf/telegraf.d/docker.conf`, which `install.sh` installs as `/etc/telegraf/telegraf.d/docker.conf` (root-owned, mode 0644) only when the host has no `docker.conf` there, restarting Telegraf once in the same run as any `telegraf.conf` change. By default it collects from every container. To change it on one host, for example to leave out short-lived CI job containers on a build agent, replace `/etc/telegraf/telegraf.d/docker.conf` with your own copy: `install.sh` never changes an existing `docker.conf`, so the override survives every re-run, and it still checks the host copy before restarting Telegraf. The override must replace the file rather than add a second `[[inputs.docker]]` block elsewhere, because each block runs its own collector and blocks do not merge. A build-agent override that keeps only the long-running service containers looks like this:
+
+```toml
+[[inputs.docker]]
+  endpoint = "unix:///var/run/docker.sock"
+  gather_services = false
+  source_tag = false
+  container_name_include = ["cache", "devpkg-*", "funfair-*"]
+  container_name_exclude = []
+  timeout = "5s"
+  perdevice_include = ["cpu", "blkio", "network"]
+  total_include = ["cpu"]
+  docker_label_include = ["com.docker.compose.project", "com.docker.compose.service"]
+  docker_label_exclude = []
+```
+
+The drop-in only takes effect when the Telegraf service loads `/etc/telegraf/telegraf.d`. On systemd hosts `install.sh` checks the unit's `ExecStart` for `--config-directory /etc/telegraf/telegraf.d` (the InfluxData package unit passes it), or for `TELEGRAF_OPTS` from `/etc/default/telegraf` supplying it, and, when neither does, stops before deploying any Telegraf configuration or restarting the service, naming the unit file it inspected. It does not rewrite the unit; add the flag to the unit (on Arch, in credfeto-setup-arch-vm's `roles/telegraf`) and re-run `install.sh`.
 
 ## Changelog
 
