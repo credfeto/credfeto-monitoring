@@ -114,8 +114,11 @@ groups:
 
       - alert: SustainedHighCpuUsage
         # Build machines (development, dev-upgrader-*) run CPU-bound .NET
-        # builds for long stretches by design, so they are left out.
-        expr: (100 - cpu_usage_idle{cpu="cpu-total",host!~"development\\.lan|dev-upgrader-[0-9]+\\.lan"}) > 90
+        # builds for long stretches by design, so they are left out. An
+        # optional zone label is allowed (development.dev.lan) so moving a
+        # host onto a per-VLAN name keeps the exclusion; the match is
+        # anchored, so development2.lan still alerts.
+        expr: (100 - cpu_usage_idle{cpu="cpu-total",host!~"(development|dev-upgrader-[0-9]+)\\.([a-z0-9-]+\\.)?lan"}) > 90
         for: 15m
         labels:
           severity: warning
