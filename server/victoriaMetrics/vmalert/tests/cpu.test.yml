@@ -1,0 +1,43 @@
+---
+# vmalert-tool unit tests for SustainedHighCpuUsage in rules/resources.rules.yml
+# (run in CI by .github/workflows/vmalert-rules.yml). Every host sits at 98%
+# CPU for 40 minutes, well past the rule's 15 minute for: window, so only the
+# build machine exclusion decides whether it fires.
+rule_files:
+  - ../rules/resources.rules.yml
+evaluation_interval: 5m
+tests:
+  # Build machines, with and without a zone label, are excluded.
+  - interval: 1m
+    input_series:
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="development.lan"}'
+        values: "2x40"
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="development.dev.lan"}'
+        values: "2x40"
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="dev-upgrader-1.lan"}'
+        values: "2x40"
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="dev-upgrader-1.dev.lan"}'
+        values: "2x40"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: resources
+        alertname: SustainedHighCpuUsage
+        exp_alerts: []
+  # The exclusion is anchored, so a host whose name only starts with a build
+  # machine's name still alerts.
+  - interval: 1m
+    input_series:
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="development2.lan"}'
+        values: "2x40"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: resources
+        alertname: SustainedHighCpuUsage
+        exp_alerts:
+          - exp_labels:
+              host: development2.lan
+              cpu: cpu-total
+              severity: warning
+            exp_annotations:
+              summary: "Sustained high CPU usage on development2.lan"
+              description: "CPU usage on development2.lan has been above 90% for at least 15 minutes."
