@@ -131,6 +131,8 @@ The starting rule set covers:
 - a Zyxel AP uplink (the port that ran at 2500 Mbit/s in the last day) down or slower for 5 minutes (`ZyxelApUplinkDegraded`)
 - a Zyxel AP radio interface (SSID) that was up in the last 6 hours and has been down for 10 minutes (`ZyxelApSsidDown`); it resolves 6 hours after the interface was last up
 
+Renaming a host, for example moving it onto a per-VLAN name such as `<host>.<vlan>.lan`, gives every series it sends a new, full `host` label: the old name's series end and the new name's start, and nothing relabels either to a short name. `HostNotReporting` then fires for the old name until 7 days after its last sample, so silence it for the old name for that long; `SmartDeviceNotReporting` only fires while a host is still reporting, so it stays quiet for the old name. Rules that look back over history have none for the new name until it builds up: `DiskWillFillWithin7Days` needs 48 hours of data and `SmartHealthStale` 7 days, so they cannot fire for the renamed host before then. The build machine exclusion in `SustainedHighCpuUsage` allows an optional zone label (`development.dev.lan`, `dev-upgrader-1.dev.lan`), so renamed build machines stay excluded.
+
 The NAS rules only look at values a NAS has just reported: a NAS that is powered off raises no alert, and an alert that was firing resolves while it is off.
 
 Firing alerts do not yet surface inside Grafana; that is tracked separately in [#20][alerting-in-grafana].
