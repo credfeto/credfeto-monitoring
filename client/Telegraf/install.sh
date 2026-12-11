@@ -42,6 +42,11 @@ info() {
 # shellcheck source-path=SCRIPTDIR source=smart-sudoers.sh
 . "${SCRIPT_DIR}/smart-sudoers.sh"
 
+# service_older_than_config tells manage_service when the running service
+# predates telegraf.conf or a drop-in, such as a host's own edited docker.conf.
+# shellcheck source-path=SCRIPTDIR source=config-freshness.sh
+. "${SCRIPT_DIR}/config-freshness.sh"
+
 # Returns true (0) when running inside a Claude Code Bash-tool session.
 # Claude Code sets CLAUDECODE=1 in every shell it spawns via the Bash tool;
 # that value is inherited by subprocesses (e.g. git hooks).
@@ -465,6 +470,9 @@ ensure_defaults_file() {
     return 1
 }
 
+# Restarts Telegraf when install.sh changed its configuration or systemd
+# drop-ins, or when the running service started before telegraf.conf or a
+# drop-in was last modified (a host's own drop-in edited outside this script).
 manage_service() {
     config_changed="$1"
 
@@ -482,6 +490,11 @@ manage_service() {
     elif ! sudo systemctl is-active --quiet telegraf; then
         info "Telegraf not running, starting..."
         sudo systemctl start telegraf
+    elif restart_reason="$(service_older_than_config telegraf "${TELEGRAF_CONF_DEST}" "${TELEGRAF_DROPIN_DIR}")"; then
+        # validate_config has already checked every host drop-in, so a broken
+        # one stopped the script before this restart.
+        info "${restart_reason}, restarting Telegraf..."
+        sudo systemctl restart telegraf
     else
         info "Telegraf already running with unchanged config, skipping restart."
     fi
