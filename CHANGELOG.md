@@ -64,6 +64,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - vmalert - DiskNotReporting alert when a filesystem stops reporting while host is up
 - Disk alerts ignore pseudo-filesystems (snap, efivarfs, overlay), matching client ignore_fs - #110
 - Alerts: host matching survives per-VLAN zone renames (#95)
+- Client install.sh restarts Telegraf when telegraf.conf or a drop-in is newer than it - #115
 ### Changed
 - SNMP: the bedroom switch (192.168.10.5) is now host mikrotik-markbedroom (#105)
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
