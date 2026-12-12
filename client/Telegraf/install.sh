@@ -42,6 +42,11 @@ info() {
 # shellcheck source-path=SCRIPTDIR source=smart-sudoers.sh
 . "${SCRIPT_DIR}/smart-sudoers.sh"
 
+# require_test_output_in_container stops a test run in a podman or docker
+# container before it can start Telegraf with the production output.
+# shellcheck source-path=SCRIPTDIR source=test-output-guard.sh
+. "${SCRIPT_DIR}/test-output-guard.sh"
+
 # service_older_than_config tells manage_service when the running service
 # predates telegraf.conf or a drop-in, such as a host's own edited docker.conf.
 # shellcheck source-path=SCRIPTDIR source=config-freshness.sh
@@ -511,6 +516,7 @@ main() {
     telegraf_restart_needed=0
     config_changed=0
 
+    require_test_output_in_container "${TELEGRAF_DEFAULTS}" "${TELEGRAF_CONF_SRC}"
     detect_and_install
     install_telegraf_smart_sudoers
     add_telegraf_to_docker_group

@@ -66,6 +66,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Alerts: host matching survives per-VLAN zone renames (#95)
 - Client install.sh restarts Telegraf when telegraf.conf or a drop-in is newer than it - #115
 - HostNotReporting ignores container-ID host labels (12 hex chars) from test containers - #119
+- Telegraf client test runs write to TELEGRAF_OUTPUT_URL, never production; install.sh checks it
 ### Changed
 - SNMP: the bedroom switch (192.168.10.5) is now host mikrotik-markbedroom (#105)
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)

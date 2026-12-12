@@ -14,3 +14,4 @@ This is an index of local instructions that apply to just this project.
 
 ## Instruction Files
 <!-- Locally Maintained -->
+* [Testing](testing.instructions.md): Telegraf client test runs and keeping them away from the production output.

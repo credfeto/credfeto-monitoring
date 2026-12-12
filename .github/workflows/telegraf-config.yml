@@ -6,6 +6,8 @@ on:
       - main
     paths:
       - "client/Telegraf/**"
+      - "test/telegraf-test-output.sh"
+      - "test/write_recorder.py"
       - ".github/workflows/telegraf-config.yml"
 
 permissions:
@@ -53,3 +55,10 @@ jobs:
             --entrypoint telegraf \
             telegraf-config-check \
             config check --config /etc/telegraf/telegraf.conf --config-directory /etc/telegraf/telegraf.d
+
+      # A test run must never write to production: telegraf --once with the
+      # output pointed at a local recorder, on a network with no route out.
+      # Fails if anything connects to the production host name.
+      - name: "Check a test run writes only to the test endpoint"
+        shell: bash
+        run: test/telegraf-test-output.sh telegraf-config-check

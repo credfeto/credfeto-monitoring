@@ -272,6 +272,14 @@ The Docker input lives in its own drop-in, `client/Telegraf/telegraf.d/docker.co
 
 The drop-in only takes effect when the Telegraf service loads `/etc/telegraf/telegraf.d`. On systemd hosts `install.sh` checks the unit's `ExecStart` for `--config-directory /etc/telegraf/telegraf.d` (the InfluxData package unit passes it), or for `TELEGRAF_OPTS` from `/etc/default/telegraf` supplying it, and, when neither does, stops before deploying any Telegraf configuration or restarting the service, naming the unit file it inspected. It does not rewrite the unit; add the flag to the unit (on Arch, in credfeto-setup-arch-vm's `roles/telegraf`) and re-run `install.sh`.
 
+#### Testing the client
+
+A test run of the client must never write to production: its metrics would carry the test machine's or container's host name, and `HostNotReporting` then fires for a host that never existed. `telegraf.conf` sends metrics to `${TELEGRAF_OUTPUT_URL:-https://monitoring.markridgwell.com}`, so production is used only when `TELEGRAF_OUTPUT_URL` is unset, and every test run sets it to a test endpoint.
+
+- `test/telegraf-test-output.sh` runs `telegraf --once` with `telegraf.conf` and `telegraf.d/` on an internal container network with no route out, host name `telegraf-test`, and `TELEGRAF_OUTPUT_URL` pointing at `test/write_recorder.py`. The production host name resolves to the recorder too, and the script fails if anything connects to it, if no write reached the test endpoint, or if the writes lack `host=telegraf-test`. The `PR: Telegraf Config` workflow runs it; run it locally with `CONTAINER_ENGINE=podman test/telegraf-test-output.sh`.
+- `install.sh` stops before installing anything when it runs in a podman or docker container (`/run/.containerenv` or `/.dockerenv`) and `/etc/default/telegraf` does not set `TELEGRAF_OUTPUT_URL` to something other than the production host. To test `install.sh` in a container, start it with `--hostname telegraf-test`, `--add-host monitoring.markridgwell.com:127.0.0.1` and `--add-host monitoring.markridgwell.com:::1` (both, or the host name still resolves to its public IPv6 address), run `test/write_recorder.py` in it, and write `TELEGRAF_OUTPUT_URL=http://127.0.0.1:8086` to `/etc/default/telegraf` before the first run. The service reads that file, so Telegraf writes to the recorder. LXC containers have neither marker file, so a host that is an LXC container installs as normal.
+- `telegraf --test` and `telegraf config check` never write to any output, so they are safe as they are.
+
 ## Changelog
 
 View [changelog][changelog]
