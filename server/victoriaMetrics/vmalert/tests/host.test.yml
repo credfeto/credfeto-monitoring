@@ -1,0 +1,52 @@
+---
+# vmalert-tool unit tests for rules/host.rules.yml (run in CI by
+# .github/workflows/vmalert-rules.yml).
+rule_files:
+  - ../rules/host.rules.yml
+evaluation_interval: 1m
+tests:
+  # A real host and a container ID (a test container's default hostname) both
+  # report for 10 minutes, then stop. Only the real host raises
+  # HostNotReporting; the container ID gets no staleness series at all. The
+  # match is anchored, so a dotted name that starts with hex still alerts.
+  - interval: 1m
+    input_series:
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="web.lan"}'
+        values: "50x10"
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="72f58f56f20c"}'
+        values: "50x10"
+      - series: 'cpu_usage_idle{cpu="cpu-total",host="0123456789ab.lan"}'
+        values: "50x10"
+    alert_rule_test:
+      - eval_time: 30m
+        groupname: host
+        alertname: HostNotReporting
+        exp_alerts:
+          - exp_labels:
+              host: 0123456789ab.lan
+              cpu: cpu-total
+              severity: critical
+            exp_annotations:
+              summary: "Host 0123456789ab.lan is not reporting metrics"
+              description: >-
+                No metrics have been received from host 0123456789ab.lan for over 5 minutes.
+                This alert clears when the host reports again, or by itself 7 days after its
+                last sample even if the host is still down, so a resolved notification does
+                not always mean the host came back.
+          - exp_labels:
+              host: web.lan
+              cpu: cpu-total
+              severity: critical
+            exp_annotations:
+              summary: "Host web.lan is not reporting metrics"
+              description: >-
+                No metrics have been received from host web.lan for over 5 minutes.
+                This alert clears when the host reports again, or by itself 7 days after its
+                last sample even if the host is still down, so a resolved notification does
+                not always mean the host came back.
+    metricsql_expr_test:
+      - expr: count(host:metrics_stale_seconds{host="72f58f56f20c"}) or vector(0)
+        eval_time: 30m
+        exp_samples:
+          - labels: '{}'
+            value: 0
