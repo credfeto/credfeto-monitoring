@@ -13,7 +13,14 @@ groups:
         # window. timestamp(last_over_time(...)) returns the evaluation time in
         # VictoriaMetrics, so the old expression was always ~0 and
         # HostNotReporting could never fire.
-        expr: time() - tlast_over_time(cpu_usage_idle{cpu="cpu-total"}[7d])
+        # A host label of exactly 12 lowercase hex characters is a Docker or
+        # Podman container ID (the default container hostname), for example a
+        # test run that shipped one batch of metrics. It is left out, so it
+        # never raises HostNotReporting for 7 days; the match is anchored and
+        # every real host is a dotted .lan name, so none can match. Rules
+        # guarded by this series (DiskNotReporting, SmartDeviceNotReporting)
+        # skip such hosts too.
+        expr: time() - tlast_over_time(cpu_usage_idle{cpu="cpu-total",host!~"[0-9a-f]{12}"}[7d])
 
       - alert: HostNotReporting
         expr: host:metrics_stale_seconds > 300
