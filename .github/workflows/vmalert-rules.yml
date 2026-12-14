@@ -30,6 +30,7 @@ jobs:
         with:
           clean: true
           fetch-depth: 1
+          persist-credentials: false
 
       # The image comes from docker-compose.yml so the rules are checked by the
       # same vmalert version that loads them in production.
