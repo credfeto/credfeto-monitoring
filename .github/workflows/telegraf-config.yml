@@ -31,6 +31,7 @@ jobs:
         with:
           clean: true
           fetch-depth: 1
+          persist-credentials: false
 
       # telegraf:latest is deliberately unpinned (owner-approved exception to version pinning):
       # hosts install the newest Telegraf release, so options it removes must fail here first.
