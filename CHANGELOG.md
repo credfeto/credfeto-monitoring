@@ -76,6 +76,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - The host egress firewall is one nftables table (`inet mon_egress`) instead of firewalld policies
 - Disk fill alerts: 7-day warning from a 48h trend, plus a critical DiskFillingFast (#101)
 - Telegraf docker input moved to per-host drop-in telegraf.d/docker.conf (#109)
+- Use the shared commit action instead of git-auto-commit-action in update-egress-ranges workflow
 ### Deprecated
 ### Removed
 - Unused .NET template scaffolding removed: src/global.json and the Credfeto.Template solution files
