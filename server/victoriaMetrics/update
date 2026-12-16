@@ -49,6 +49,8 @@ main() {
         UPDATE_ALREADY_PULLED=1 exec "${SCRIPT_DIR}/update"
     fi
     fix_alertmanager_config_permissions
+    # Before any docker compose call: it refuses to run while a key is unset.
+    "${SCRIPT_DIR}/ensure-vm-auth-keys" "${SCRIPT_DIR}/.env"
     info "Pulling latest images..."
     sudo docker compose pull
     info "Restarting services..."

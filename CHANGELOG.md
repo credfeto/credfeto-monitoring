@@ -10,6 +10,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 
 ## [Unreleased]
 ### Security
+- VictoriaMetrics admin endpoints (delete, force merge, snapshot, reload) need a key - #127
 - Firewall: the reverse proxies' Servers VLAN addresses are no longer allowed; only their DMZ ones are
 - Firewall: the reverse proxies' DMZ VLAN addresses are allowed too, so each can move to the DMZ
 - Host ingress and egress firewall (`firewall/configure`), in observation mode until enforce is set

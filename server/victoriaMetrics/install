@@ -112,6 +112,7 @@ configure_firewall() {
 main() {
     cd "${SCRIPT_DIR}"
     check_env_file
+    "${SCRIPT_DIR}/ensure-vm-auth-keys" "${SCRIPT_DIR}/.env"
     check_webhook_secret
     ensure_familiar_webhook_file
     create_data_dirs_and_volumes

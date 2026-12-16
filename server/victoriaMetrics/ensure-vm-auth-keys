@@ -1,0 +1,49 @@
+#!/bin/sh
+# Makes sure .env holds a key for each VictoriaMetrics admin endpoint
+# (-deleteAuthKey, -forceMergeAuthKey, -reloadAuthKey, -snapshotAuthKey).
+# A key that is missing, empty or "changeme" gets a random value; an existing
+# key is never changed. Nothing in the stack calls these endpoints, so no
+# client needs the keys: they only stop anyone else from calling them.
+# Usage: ensure-vm-auth-keys <path to .env>
+set -eu
+
+ENV_FILE="$1"
+KEYS="VM_DELETE_AUTH_KEY VM_FORCE_MERGE_AUTH_KEY VM_RELOAD_AUTH_KEY VM_SNAPSHOT_AUTH_KEY"
+
+[ -f "${ENV_FILE}" ] || {
+    printf '%s is missing\n' "${ENV_FILE}" >&2
+    exit 1
+}
+
+random_key() {
+    if command -v openssl > /dev/null 2>&1; then
+        openssl rand -hex 32
+    else
+        od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
+    fi
+}
+
+current_value() {
+    # Last assignment wins, as docker compose reads it; surrounding quotes dropped.
+    grep "^$1=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+for key in ${KEYS}; do
+    value="$(current_value "${key}")"
+    case "${value}" in
+        "" | changeme) ;;
+        *) continue ;;
+    esac
+    new_value="$(random_key)"
+    [ "${#new_value}" -eq 64 ] || {
+        printf 'could not generate %s\n' "${key}" >&2
+        exit 1
+    }
+    # Rewrite in place (cat >) so the file keeps its owner and mode.
+    tmp="$(mktemp)"
+    grep -v "^${key}=" "${ENV_FILE}" > "${tmp}" || true
+    printf '%s=%s\n' "${key}" "${new_value}" >> "${tmp}"
+    cat "${tmp}" > "${ENV_FILE}"
+    rm -f "${tmp}"
+    printf 'Generated %s in %s\n' "${key}" "${ENV_FILE}"
+done
