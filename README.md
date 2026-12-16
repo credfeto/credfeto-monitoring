@@ -63,14 +63,14 @@ _time:5m hostname:~"Zyxel" "init_user_aware"
 
 The switches and the NAS boxes cannot run a Telegraf agent, so `telegraf-snmp` (Telegraf in the stack, configured by `server/victoriaMetrics/telegraf-snmp/snmp.conf`) polls them over SNMPv3 every 60 seconds and writes straight to VictoriaMetrics. Each device's metrics carry its name in the `host` tag:
 
-| `host`                 | Device                          | Address          |
-|------------------------|---------------------------------|------------------|
-| `mikrotik-markbedroom` | MikroTik switch, Mark's bedroom | `192.168.10.5`   |
-| `mikrotik-office`      | MikroTik switch, office         | `192.168.10.4`   |
-| `mikrotik-stairs2`     | MikroTik switch, stairs 2       | `192.168.10.3`   |
-| `mikrotik-stairs1`     | MikroTik switch, stairs 1       | `192.168.10.2`   |
-| `nas-01`               | Synology NAS                    | `192.168.220.17` |
-| `nas-02`               | Synology NAS                    | `192.168.220.18` |
+| `host`                 | Device                          | Address                        |
+|------------------------|---------------------------------|--------------------------------|
+| `mikrotik-markbedroom` | MikroTik switch, Mark's bedroom | `markbedroom-main.network.lan` |
+| `mikrotik-office`      | MikroTik switch, office         | `office-main.network.lan`      |
+| `mikrotik-stairs2`     | MikroTik switch, stairs 2       | `stairs-02-main.network.lan`   |
+| `mikrotik-stairs1`     | MikroTik switch, stairs 1       | `stairs-01-main.network.lan`   |
+| `nas-01`               | Synology NAS                    | `192.168.220.17`               |
+| `nas-02`               | Synology NAS                    | `192.168.220.18`               |
 
 What is polled, and why:
 

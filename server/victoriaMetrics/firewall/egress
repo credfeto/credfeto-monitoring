@@ -58,13 +58,13 @@ DNS = [f"192.168.42.10{n}" for n in range(1, 7)] + [
 ]
 # NTP: the router.
 NTP = ["192.168.160.1"]
-# SNMP (telegraf-snmp): the four MikroTik switches and the two Synology NAS
-# boxes.
+# SNMP (telegraf-snmp): the four MikroTik switches (management VLAN 27) and
+# the two Synology NAS boxes.
 SNMP_TARGETS = [
-    "192.168.10.2",
-    "192.168.10.3",
-    "192.168.10.4",
-    "192.168.10.5",
+    "192.168.27.2",
+    "192.168.27.3",
+    "192.168.27.4",
+    "192.168.27.5",
     "192.168.220.17",
     "192.168.220.18",
 ]

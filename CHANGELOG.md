@@ -70,6 +70,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Telegraf client test runs write to TELEGRAF_OUTPUT_URL, never production; install.sh checks it
 - Set persist-credentials: false on checkout steps in own workflows (#123)
 ### Changed
+- SNMP: the MikroTik switches are polled by their VLAN 27 "-main" DNS names, not LAN IPs - #129
 - SNMP: the bedroom switch (192.168.10.5) is now host mikrotik-markbedroom (#105)
 - SustainedHighCpuUsage no longer fires for the build machines (development, dev-upgrader-*)
 - All containers use `restart: always` instead of `unless-stopped`, so they come back after a reboot
