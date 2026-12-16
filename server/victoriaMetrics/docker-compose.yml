@@ -33,6 +33,13 @@ services:
       # Home Assistant's InfluxDB integration only accepts a database that
       # SHOW DATABASES lists; VictoriaMetrics lists none unless named here.
       - --influx.databaseNames=homeassistant,telegraf
+      # Keys for the admin endpoints (delete_series, force_merge, snapshots,
+      # /-/reload): without them anyone who can reach 8428 can call them.
+      # ./install and ./update generate any that is missing from .env.
+      - --deleteAuthKey=${VM_DELETE_AUTH_KEY:?set VM_DELETE_AUTH_KEY in .env}
+      - --forceMergeAuthKey=${VM_FORCE_MERGE_AUTH_KEY:?set VM_FORCE_MERGE_AUTH_KEY in .env}
+      - --reloadAuthKey=${VM_RELOAD_AUTH_KEY:?set VM_RELOAD_AUTH_KEY in .env}
+      - --snapshotAuthKey=${VM_SNAPSHOT_AUTH_KEY:?set VM_SNAPSHOT_AUTH_KEY in .env}
     restart: always
 
   victorialogs:
