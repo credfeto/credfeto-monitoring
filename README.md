@@ -100,6 +100,10 @@ The four Zyxel APs (`Zyxel-Stairs`, `Zyxel-Office`, `Zyxel-MarkBedroom`, `Zyxel-
 
 The alerts are ordinary vmalert rules on those metrics (`vmalert/rules/zyxel.rules.yml`), with unit tests in `vmalert/tests/zyxel.test.yml`. The `PR: vmalert Rules` workflow runs `vmalert -dryRun` on both rule directories and the unit tests with `vmalert-tool`. The Grafana dashboard "Zyxel APs" shows each AP's uptime, CPU, memory, sessions, uplink speed and per-SSID throughput.
 
+`ZyxelApSsidDown` counts the up SSID interfaces per AP and radio rather than watching each interface. The APs number SSID interfaces `wlan-<radio>-<n>` by position among the enabled SSIDs and renumber them when SSIDs change and on reboot, and the stats lines carry no SSID name, so an interface that was up can come back unused while the same SSID comes up under another number. The rule takes the radio from the first number in the interface name and fires when a radio's count of up interfaces has been below its 6-hour maximum for 10 minutes. It stays quiet for 30 minutes after the AP restarts. Disabling an SSID on purpose also lowers the count and fires it; the alert resolves 6 hours later.
+
+`ZyxelApRebooted` ignores the scheduled nightly reboots set in Nebula (Stairs 02:30, Office 03:00, Bedroom 03:30, Garden 04:00, Europe/London): any restart between 02:00 and 04:30 London time is taken as scheduled, whatever the uptime before it, so the nightly reboot after a manual reboot during the day (needed after an SSID change) does not alert. vmalert's `hour()` and `minute()` are UTC, so the rule uses 01:00 to 04:30 UTC, which covers that window in both GMT and BST. Outside the window a restart alerts only after less than 23 hours of uptime.
+
 ### Alerting
 
 `vmalert` evaluates the alerting rules in `server/victoriaMetrics/vmalert/rules/` against VictoriaMetrics and sends firing alerts to Alertmanager, which routes them to a Slack- or Discord-compatible chat webhook (Discord accepts Slack-formatted payloads via its `/slack` webhook suffix). vmalert's UI is available on port `8880`, Alertmanager's on port `9093`.
@@ -129,9 +133,9 @@ The starting rule set covers:
 - a NAS volume over 85% full (`NasVolumeSpaceLow`)
 - a MikroTik switch CPU above 70 C for 10 minutes (`MikrotikCpuTemperatureHigh`)
 - a Zyxel AP that has sent no stats line for 10 minutes (`ZyxelApNotReporting`); it also fires for every AP when VictoriaLogs or `vmalert-logs` is down
-- a Zyxel AP that restarted after less than 23 hours of uptime, so outside the daily scheduled reboot (`ZyxelApRebooted`, for 15 minutes after the restart)
+- a Zyxel AP that restarted outside the 02:00-04:30 (Europe/London) scheduled reboot window after less than 23 hours of uptime (`ZyxelApRebooted`, for 15 minutes after the restart); a restart inside the window never alerts, so the scheduled reboot after a manual one during the day stays quiet
 - a Zyxel AP uplink (the port that ran at 2500 Mbit/s in the last day) down or slower for 5 minutes (`ZyxelApUplinkDegraded`)
-- a Zyxel AP radio interface (SSID) that was up in the last 6 hours and has been down for 10 minutes (`ZyxelApSsidDown`); it resolves 6 hours after the interface was last up
+- a Zyxel AP radio with fewer SSIDs up than at any time in the last 6 hours, for 10 minutes (`ZyxelApSsidDown`); see "Zyxel access points"
 
 Renaming a host, for example moving it onto a per-VLAN name such as `<host>.<vlan>.lan`, gives every series it sends a new, full `host` label: the old name's series end and the new name's start, and nothing relabels either to a short name. `HostNotReporting` then fires for the old name until 7 days after its last sample, so silence it for the old name for that long; `SmartDeviceNotReporting` only fires while a host is still reporting, so it stays quiet for the old name. Rules that look back over history have none for the new name until it builds up: `DiskWillFillWithin7Days` needs 48 hours of data and `SmartHealthStale` 7 days, so they cannot fire for the renamed host before then. The build machine exclusion in `SustainedHighCpuUsage` allows an optional zone label (`development.dev.lan`, `dev-upgrader-1.dev.lan`), so renamed build machines stay excluded.
 

@@ -20,8 +20,14 @@ groups:
           summary: "Zyxel AP {{ $labels.ap }} has stopped sending stats"
           description: "No stats line from Zyxel-{{ $labels.ap }} for {{ $value | humanizeDuration }}: the AP, its syslog or VictoriaLogs is down."
       # Uptime falls only when the AP restarts. Nebula reboots every AP once
-      # a day overnight, so a restart after 23 hours or more of uptime is the
-      # scheduled one and is ignored; only an earlier restart alerts. The
+      # a day overnight (Stairs 02:30, Office 03:00, Bedroom 03:30, Garden
+      # 04:00, Europe/London), so any restart between 02:00 and 04:30 London
+      # time is taken as the scheduled one, whatever the uptime before it:
+      # after a manual reboot during the day the next scheduled reboot comes
+      # under 23 hours later. hour() and minute() are UTC, so the window is
+      # 01:00 to 04:30 UTC, which covers 02:00-04:30 in both GMT and BST;
+      # inside it the rule never alerts. Outside it, a restart after 23 hours
+      # or more of uptime is also ignored; only an earlier one alerts. The
       # uptime before the restart is looked for over 2 hours, longer than the
       # reset window: a scheduled reboot can reset the uptime several times
       # within a few minutes as the switch port flaps (#93).
@@ -30,11 +36,13 @@ groups:
           max by (ap) (resets(zyxel_ap_uptime_seconds[15m])) > 0
             and on (ap)
           max by (ap) (max_over_time(zyxel_ap_uptime_seconds[2h])) < 82800
+            and on ()
+          (hour() * 60 + minute() < 60 or hour() * 60 + minute() >= 270)
         labels:
           severity: warning
         annotations:
           summary: "Zyxel AP {{ $labels.ap }} has restarted unexpectedly"
-          description: "The uptime of Zyxel-{{ $labels.ap }} went down in the last 15 minutes after under 23 hours: not the daily reboot."
+          description: "The uptime of Zyxel-{{ $labels.ap }} went down in the last 15 minutes, after under 23 hours and outside the 02:00-04:30 window."
       # The uplink is whichever port ran at 2.5 Gbit/s in the last day; the
       # unused port, always Down (speed 0), never matches.
       - alert: ZyxelApUplinkDegraded
@@ -48,18 +56,34 @@ groups:
         annotations:
           summary: "Zyxel AP {{ $labels.ap }} uplink {{ $labels.port }} is below 2.5 Gbit/s"
           description: "{{ $labels.port }} on Zyxel-{{ $labels.ap }} has been at {{ $value }} Mbit/s (0 = down) for 5 minutes."
-      # An SSID (radio interface) that was up at some time in the last 6 hours
-      # and has been down for 10 minutes. Interfaces that stay down (unused
-      # SSID slots) never match; one that stays down stops matching 6 hours
-      # after it was last up, so the alert then resolves.
+      # Fewer SSIDs up on a radio than at some time in the last 6 hours, for
+      # 10 minutes. The APs number SSID interfaces wlan-<radio>-<n> by
+      # position among the enabled SSIDs and renumber them when SSIDs change
+      # and on reboot, and the stats lines carry no SSID name, so the rule
+      # counts the up interfaces per AP and radio (the first number in the
+      # interface name), which renumbering leaves unchanged. Unused slots are
+      # always down and never count. It is suppressed for 30 minutes after
+      # the AP restarts, while the SSIDs come back up. Disabling an SSID on
+      # purpose also lowers the count and fires this alert; it resolves 6
+      # hours later, when the higher count leaves the window.
       - alert: ZyxelApSsidDown
         expr: |
-          max by (ap, interface) (zyxel_ap_wlan_up) == 0
-            and on (ap, interface)
-          max by (ap, interface) (max_over_time(zyxel_ap_wlan_up[6h])) == 1
+          sum by (ap, radio) (
+            label_replace(max by (ap, interface) (zyxel_ap_wlan_up), "radio", "$1", "interface", "wlan-([0-9][0-9]*)-.*")
+          )
+            <
+          max_over_time(sum by (ap, radio) (
+            label_replace(max by (ap, interface) (zyxel_ap_wlan_up), "radio", "$1", "interface", "wlan-([0-9][0-9]*)-.*")
+          )[6h:1m])
+            unless on (ap)
+          max by (ap) (zyxel_ap_uptime_seconds) < 1800
         for: 10m
         labels:
           severity: warning
         annotations:
-          summary: "Zyxel AP {{ $labels.ap }} SSID interface {{ $labels.interface }} is down"
-          description: "{{ $labels.interface }} on Zyxel-{{ $labels.ap }} was up in the last 6 hours and has been down for 10 minutes."
+          summary: "Zyxel AP {{ $labels.ap }} radio {{ $labels.radio }} has fewer SSIDs up"
+          description: >-
+            Zyxel-{{ $labels.ap }} radio {{ $labels.radio }} has had {{ $value }} SSIDs up for 10 minutes,
+            below its 6-hour maximum of
+            {{ with printf `max_over_time(sum(max by (interface) (zyxel_ap_wlan_up{ap=%q,interface=~"wlan-%s-.*"}))[6h:1m])`
+            $labels.ap $labels.radio | query }}{{ . | first | value }}{{ end }}.
