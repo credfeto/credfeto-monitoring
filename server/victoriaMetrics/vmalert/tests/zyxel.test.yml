@@ -47,7 +47,7 @@ tests:
               severity: warning
             exp_annotations:
               summary: "Zyxel AP Office has restarted unexpectedly"
-              description: "The uptime of Zyxel-Office went down in the last 15 minutes after under 23 hours: not the daily reboot."
+              description: "The uptime of Zyxel-Office went down in the last 15 minutes, after under 23 hours and outside the 02:00-04:30 window."
       - eval_time: 30m
         groupname: zyxel
         alertname: ZyxelApRebooted
@@ -104,13 +104,73 @@ tests:
             exp_annotations:
               summary: "Zyxel AP Office uplink PORT1 is below 2.5 Gbit/s"
               description: "PORT1 on Zyxel-Office has been at 1000 Mbit/s (0 = down) for 5 minutes."
-  # wlan-2-1 goes down at minute 31; wlan-1-1 is an unused slot, always down.
+  # Bedroom has been up 12 hours and restarts at 03:30 UTC (minute 210),
+  # inside the scheduled reboot window: after a manual reboot during the day
+  # the scheduled one comes under 23 hours later and must not alert.
   - interval: 1m
     input_series:
-      - series: 'zyxel_ap_wlan_up{ap="Office",interface="wlan-2-1",stats_result="wlan_up"}'
-        values: "1x30 0x30"
-      - series: 'zyxel_ap_wlan_up{ap="Office",interface="wlan-1-1",stats_result="wlan_up"}'
+      - series: 'zyxel_ap_uptime_seconds{ap="MarkBedroom",stats_result="uptime_seconds"}'
+        values: "30600+60x209 30+60x30"
+    alert_rule_test:
+      - eval_time: 3h32m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+      - eval_time: 3h40m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+  # Garden has been up 12 hours (from minute 120) and restarts at 14:00 UTC
+  # (minute 840), outside the scheduled reboot window.
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_uptime_seconds{ap="Garden",stats_result="uptime_seconds"}'
+        values: "_x120 0+60x719 30+60x30"
+    alert_rule_test:
+      - eval_time: 13h59m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts: []
+      - eval_time: 14h2m
+        groupname: zyxel
+        alertname: ZyxelApRebooted
+        exp_alerts:
+          - exp_labels:
+              ap: Garden
+              severity: warning
+            exp_annotations:
+              summary: "Zyxel AP Garden has restarted unexpectedly"
+              description: "The uptime of Zyxel-Garden went down in the last 15 minutes, after under 23 hours and outside the 02:00-04:30 window."
+  # Renumbering: on radio 1, wlan-1-3 goes down at minute 31 as the same
+  # SSID comes up as wlan-1-5, so the count of up interfaces is unchanged.
+  # wlan-1-2 is an unused slot, always down.
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_wlan_up{ap="Stairs",interface="wlan-1-1",stats_result="wlan_up"}'
+        values: "1x60"
+      - series: 'zyxel_ap_wlan_up{ap="Stairs",interface="wlan-1-2",stats_result="wlan_up"}'
         values: "0x60"
+      - series: 'zyxel_ap_wlan_up{ap="Stairs",interface="wlan-1-3",stats_result="wlan_up"}'
+        values: "1x30 0x30"
+      - series: 'zyxel_ap_wlan_up{ap="Stairs",interface="wlan-1-5",stats_result="wlan_up"}'
+        values: "0x30 1x30"
+    alert_rule_test:
+      - eval_time: 45m
+        groupname: zyxel
+        alertname: ZyxelApSsidDown
+        exp_alerts: []
+  # A real SSID loss: wlan-2-2 goes down at minute 31 and nothing replaces
+  # it, so radio 2 drops from 2 SSIDs up to 1. Radio 1 is unchanged.
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_wlan_up{ap="Office",interface="wlan-1-1",stats_result="wlan_up"}'
+        values: "1x60"
+      - series: 'zyxel_ap_wlan_up{ap="Office",interface="wlan-2-1",stats_result="wlan_up"}'
+        values: "1x60"
+      - series: 'zyxel_ap_wlan_up{ap="Office",interface="wlan-2-2",stats_result="wlan_up"}'
+        values: "1x30 0x30"
+      - series: 'zyxel_ap_uptime_seconds{ap="Office",stats_result="uptime_seconds"}'
+        values: "40000+60x60"
     alert_rule_test:
       - eval_time: 35m
         groupname: zyxel
@@ -122,8 +182,38 @@ tests:
         exp_alerts:
           - exp_labels:
               ap: Office
-              interface: wlan-2-1
+              radio: "2"
               severity: warning
             exp_annotations:
-              summary: "Zyxel AP Office SSID interface wlan-2-1 is down"
-              description: "wlan-2-1 on Zyxel-Office was up in the last 6 hours and has been down for 10 minutes."
+              summary: "Zyxel AP Office radio 2 has fewer SSIDs up"
+              description: "Zyxel-Office radio 2 has had 1 SSIDs up for 10 minutes, below its 6-hour maximum of 2."
+  # Garden restarts at minute 31 and wlan-2-2 stays down: no alert while
+  # the uptime is under 30 minutes, then it fires 10 minutes after that.
+  - interval: 1m
+    input_series:
+      - series: 'zyxel_ap_wlan_up{ap="Garden",interface="wlan-2-1",stats_result="wlan_up"}'
+        values: "1x90"
+      - series: 'zyxel_ap_wlan_up{ap="Garden",interface="wlan-2-2",stats_result="wlan_up"}'
+        values: "1x30 0x60"
+      - series: 'zyxel_ap_uptime_seconds{ap="Garden",stats_result="uptime_seconds"}'
+        values: "40000+60x30 0+60x60"
+    alert_rule_test:
+      - eval_time: 45m
+        groupname: zyxel
+        alertname: ZyxelApSsidDown
+        exp_alerts: []
+      - eval_time: 60m
+        groupname: zyxel
+        alertname: ZyxelApSsidDown
+        exp_alerts: []
+      - eval_time: 75m
+        groupname: zyxel
+        alertname: ZyxelApSsidDown
+        exp_alerts:
+          - exp_labels:
+              ap: Garden
+              radio: "2"
+              severity: warning
+            exp_annotations:
+              summary: "Zyxel AP Garden radio 2 has fewer SSIDs up"
+              description: "Zyxel-Garden radio 2 has had 1 SSIDs up for 10 minutes, below its 6-hour maximum of 2."
