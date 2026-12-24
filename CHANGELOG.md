@@ -41,6 +41,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Zyxel AP metrics recorded from their syslog stats lines (vmalert-logs), with alerts and dashboard
 - Telegraf internal input and vmalert warning when an input fails to gather (#68)
 ### Fixed
+- Telegraf client: drop container-engine overlay bind mounts and /run from disk metrics (#136)
 - Telegraf SMART sudoers rule no longer keeps the classic-only Defaults line on sudo-rs hosts
 - Telegraf hardening drop-in no longer sets NoNewPrivileges, which stopped SMART's sudo gaining root
 - Telegraf `install.sh` now also validates and deploys telegraf.conf; `configure.sh` is removed
