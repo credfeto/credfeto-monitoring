@@ -92,8 +92,8 @@ RANGES = {
     "cfnet": "cloudflare-egress-ranges",
 }
 
-# The host pulls images itself (Watchtower only asks the Docker daemon), so it
-# needs Docker Hub and ghcr.io as well as the containers.
+# The host pulls the images itself (./update runs docker compose pull), so it
+# needs Docker Hub and ghcr.io.
 HOST_HTTPS_SETS = [
     "github",
     "ghnet",
@@ -108,17 +108,12 @@ HOST_HTTPS_SETS = [
     "dhcdn",
 ]
 # Alertmanager -> Discord (Cloudflare), Grafana -> grafana.com (plugins, update
-# checks), Watchtower -> Docker Hub and ghcr.io (digest checks).
+# checks).
 CONTAINER_HTTPS_SETS = [
     "ghnet",
     "cfnet",
     "discord",
     "grafana",
-    "dhreg",
-    "dhauth",
-    "dhcdn",
-    "ghcr",
-    "ghcrpkg",
 ]
 
 NAT64 = ipaddress.ip_network("64:ff9b::/96")

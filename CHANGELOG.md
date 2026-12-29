@@ -81,6 +81,7 @@ Please ADD ALL Changes to the UNRELEASED SECTION and not a specific release
 - Disk fill alerts: 7-day warning from a 48h trend, plus a critical DiskFillingFast (#101)
 - Telegraf docker input moved to per-host drop-in telegraf.d/docker.conf (#109)
 - Use the shared commit action instead of git-auto-commit-action in update-egress-ranges workflow
+- Replaced Watchtower with monitoring-update.timer, which runs the root ./update hourly (#139)
 ### Deprecated
 ### Removed
 - Unused .NET template scaffolding removed: src/global.json and the Credfeto.Template solution files

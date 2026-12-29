@@ -26,7 +26,30 @@ cd server/victoriaMetrics
 cp .env.example .env # first-time setup: set GF_SECURITY_ADMIN_PASSWORD and SNMP_V3_*
 echo "<webhook url>" > alertmanager/webhook_url # first-time setup: chat webhook for alert notifications
 ./install # creates the data volumes and starts the stack
-./update # pulls the latest images and restarts the stack
+cd ../.. && ./update # pulls the repo and images, applies the config, installs the hourly timer
+```
+
+#### Scheduled updates
+
+`./update` at the repository root keeps the host up to date. It installs and enables `monitoring-update.timer`, which runs it as root through `monitoring-update.service` (via the `/usr/local/sbin/monitoring-update` symlink) once an hour, at a fixed minute with no random delay. Nothing else updates the containers. `server/victoriaMetrics/update` still works: it runs the root `./update`.
+
+Each run:
+
+1. Refreshes the egress table, pulls the checkout (`git pull --ff-only`) and, when that brought new commits, re-runs the new `update` once.
+2. For each compose project under `server/` (not `client/`): runs its `pre-compose` hook (alertmanager config permissions, `ensure-vm-auth-keys`), then `docker compose pull` and `docker compose up -d --remove-orphans`, which recreates only the containers whose image or config changed. That is how the `:latest` images (the MCP servers) get new releases; images pinned to a version only change through a PR that bumps them.
+3. When run by hand, or when the checkout has commits the last successful run did not apply (from this pull or the firewall sync's), also runs the config steps: the project's `post-compose` hook (recreates alertmanager, vmauth-funfair and telegraf-snmp, whose single-file bind mounts keep the old file after a pull, and reloads vmalert) and `firewall/configure`. A scheduled run with nothing new skips them, so it recreates no container and does not reload the firewall.
+4. Removes dangling images (`docker image prune -f`).
+5. Exits non-zero on any failure, so a failed run shows in `systemctl --failed`.
+
+A manual `./update` and the timer both hold `/run/monitoring-update.lock`, so they never overlap: a manual run while the timer's run is active stops with an error, and a timer run while a manual one is active is skipped (exit 75, counted as success). A run is stopped after 30 minutes. As root, `update` runs git as the checkout's owner, so the scheduled pull leaves no root-owned files in the checkout.
+
+`UPDATE_MINUTE` in `server/victoriaMetrics/.env` sets the minute past each hour (`0`-`59`, default `12`). When it is unset, the minute field of an old `WATCHTOWER_SCHEDULE` still in `.env` is used (`0 17 * * * *` or `17 * * * *` gives `17`). A value that is not a single minute (such as `*/5`), or a `WATCHTOWER_SCHEDULE` that is not a 5 or 6 field cron, makes `./update` fail. After changing `UPDATE_MINUTE`, run `./update` to apply it. To update by hand and check the timer:
+
+```sh
+./update
+./update --print-minute # the minute the timer runs at, without updating
+systemctl list-timers monitoring-update.timer
+journalctl -u monitoring-update.service --since -1d
 ```
 
 VictoriaMetrics' admin endpoints (`/api/v1/admin/tsdb/delete_series`, force merge, snapshots and `/-/reload`) need a key: `VM_DELETE_AUTH_KEY`, `VM_FORCE_MERGE_AUTH_KEY`, `VM_SNAPSHOT_AUTH_KEY` and `VM_RELOAD_AUTH_KEY` in `.env`. `./install` and `./update` generate any that is empty or `changeme` (`ensure-vm-auth-keys`, `openssl rand -hex 32`) and never change one that is set. Nothing in the stack calls these endpoints, so no client needs a key; to call one by hand, add `authKey=<key>` to the request. Without the key it returns `401`. Ingest and queries are not affected.
@@ -180,9 +203,9 @@ To connect a client, add each endpoint as a streamable HTTP MCP server. For exam
 
 Each endpoint requires a bearer token: clients must send `Authorization: Bearer <token>`, and requests without the right token are rejected with `401` before any tool runs. The tokens are set in `.env` (`MCP_VICTORIAMETRICS_AUTH_TOKEN`, `MCP_GRAFANA_SERVER_TOKEN`, `MCP_VICTORIALOGS_AUTH_TOKEN`); generate each with `openssl rand -hex 32`. `docker compose` refuses to start the stack while any of them is unset. Health and metrics paths (`/health/*`, `/metrics`) stay unauthenticated.
 
-`mcp-victorialogs` v1.10.0 does not support `MCP_AUTH_TOKEN` yet (it is on upstream `main`), so port 8083 stays open to anyone who can reach it until a release that includes it is out. No configuration change is needed then: the MCP servers use `:latest` images and Watchtower picks up the new release.
+`mcp-victorialogs` v1.10.0 does not support `MCP_AUTH_TOKEN` yet (it is on upstream `main`), so port 8083 stays open to anyone who can reach it until a release that includes it is out. No configuration change is needed then: the MCP servers use `:latest` images and the next scheduled `./update` picks up the new release.
 
-The stack runs Watchtower to keep the `:latest` images (the four MCP servers) up to date. It checks hourly (default `0 17 * * * *`, override with `WATCHTOWER_SCHEDULE` in `.env`, a 6-field cron with seconds first). Images pinned to a version are left alone, because Watchtower only pulls a newer image for the same tag.
+The `:latest` images (the four MCP servers) are kept up to date by the hourly `./update` (see [Scheduled updates](#scheduled-updates)). Images pinned to a version are left alone: `docker compose pull` only fetches a newer image for the same tag.
 
 The tokens only control who may use the MCP servers. `mcp-victoriametrics` has full query access to every metric and `mcp-victorialogs` to every log line (VictoriaMetrics and VictoriaLogs themselves have no authentication), and `mcp-grafana` has whatever the Grafana service account below allows. `mcp-grafana` also runs with `--disable-write`, so it offers no tools that create or change anything in Grafana. The traffic is plain HTTP, so keep the ports on the LAN only and put TLS in front (a reverse proxy) for anything that crosses an untrusted network.
 
@@ -205,13 +228,13 @@ It is reached from outside through the reverse proxies: the firewall lets only t
 
 ### Firewall
 
-`./update` (and `./install`) run `firewall/configure`, which locks the host down for ingress and egress:
+`./update` (by hand, or from the timer when there are new commits) and `./install` run `firewall/configure`, which locks the host down for ingress and egress:
 
 | Filter                               | Traffic                     | Allowed                                                                                                                                                                                                                    |
 |--------------------------------------|-----------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `mon_ingress` (nftables)             | LAN -> published ports      | syslog (514) and the VictoriaLogs ingest (9428) from the internal networks; Grafana (3000), metrics ingest (8428) and the MCP servers (8081-8083) from the reverse proxies only                                            |
 | `host_out` (nftables `mon_egress`)   | host -> anywhere            | DNS to the fleet's DNS servers, NTP to the router, HTTPS to the proxies (Docker Hub mirror, pacman cache, metrics and log shipping), GitHub, ghcr.io, Docker Hub, Cloudflare, chaotic-aur, pkgstats and the Arch WKD, ICMP |
-| `docker_fwd` (nftables `mon_egress`) | containers -> outside world | DNS, HTTPS to the proxies, Discord (Alertmanager), grafana.com (Grafana), Docker Hub and ghcr.io (Watchtower), SNMP (UDP 161) to the switches and NAS boxes (telegraf-snmp)                                                |
+| `docker_fwd` (nftables `mon_egress`) | containers -> outside world | DNS, HTTPS to the proxies, Discord (Alertmanager), grafana.com (Grafana), SNMP (UDP 161) to the switches and NAS boxes (telegraf-snmp)                                                                                     |
 
 SSH to the host is left to the host's base configuration.
 
@@ -235,7 +258,7 @@ then set `MONITORING_FIREWALL_ENFORCE=true` and run `./update` to drop everythin
 sudo nft list table inet mon_egress
 ```
 
-The firewall keeps itself in step with the repo, like the zone sync on the DNS servers: `monitoring-firewall-sync.timer` (every 15 minutes) refreshes the egress table, pulls the checkout and re-runs `firewall/configure` when anything under `server/victoriaMetrics/firewall/` changed since the commit it last applied. Container and compose changes still wait for `./update`. The `Repo: Update egress ranges` workflow regenerates the GitHub and Cloudflare range files daily and commits any change to main, refusing a list that has shrunk by more than a fifth, so new ranges reach the host within a day without anyone running anything.
+The firewall keeps itself in step with the repo, like the zone sync on the DNS servers: `monitoring-firewall-sync.timer` (every 15 minutes) refreshes the egress table, pulls the checkout and re-runs `firewall/configure` when anything under `server/victoriaMetrics/firewall/` changed since the commit it last applied. Container and compose changes are applied by `monitoring-update.timer` (see [Scheduled updates](#scheduled-updates)). The `Repo: Update egress ranges` workflow regenerates the GitHub and Cloudflare range files daily and commits any change to main, refusing a list that has shrunk by more than a fifth, so new ranges reach the host within a day without anyone running anything.
 
 ### Client: Telegraf
 

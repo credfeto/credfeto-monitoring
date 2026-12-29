@@ -1,0 +1,45 @@
+#!/bin/sh
+
+# Run by the repo-root ../../update from this directory before any docker
+# compose call, on every run (the timer's included). Cheap and idempotent.
+
+set -eu
+
+success() {
+    if [ -t 1 ]; then
+        printf '\n\033[32m✓\033[0m %s\n' "$*"
+    else
+        printf '\n✓ %s\n' "$*"
+    fi
+}
+
+info() {
+    if [ -t 1 ]; then
+        printf '\n\033[32m→\033[0m %s\n' "$*"
+    else
+        printf '\n→ %s\n' "$*"
+    fi
+}
+
+# Root (the timer) runs commands directly; anyone else goes through sudo.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+
+info "Granting alertmanager (uid/gid 65534) read access to its config directory..."
+# The Familiar webhook URL is optional: make sure the file exists, or the
+# bind mount would create a directory in its place and alertmanager fails.
+if [ ! -f "${SCRIPT_DIR}/alertmanager/familiar_webhook_url" ]; then
+    as_root install -m 640 /dev/null "${SCRIPT_DIR}/alertmanager/familiar_webhook_url"
+fi
+as_root chgrp -R 65534 "${SCRIPT_DIR}/alertmanager"
+success "alertmanager config directory permissions set."
+
+# docker compose refuses to run while a key is unset.
+"${SCRIPT_DIR}/ensure-vm-auth-keys" "${SCRIPT_DIR}/.env"
