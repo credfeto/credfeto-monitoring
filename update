@@ -1,0 +1,315 @@
+#!/bin/sh
+
+# Brings the monitoring host up to date with this repo and its images: pulls
+# the checkout (re-running itself once if that brought new commits), then, for
+# each compose project under server/, pulls the images and runs
+# `docker compose up -d --remove-orphans`, which recreates only the containers
+# whose image or config changed, and finally prunes dangling images.
+#
+# Run it by hand as a user with sudo, or as root. monitoring-update.timer runs
+# it as root every hour at UPDATE_MINUTE (see README.md, "Scheduled updates");
+# this script installs and enables that timer itself. A manual run and the
+# timer never overlap: both hold /run/monitoring-update.lock.
+#
+# A manual run, or any run on commits not yet applied, also applies the config
+# steps: each project's post-compose hook (recreating containers with
+# single-file bind mounts, reloading vmalert) and its firewall/configure. A
+# timer run with nothing new skips them, so it recreates nothing and does
+# not reload the firewall. Any failure exits non-zero, so a failed scheduled
+# run shows in `systemctl --failed`.
+#
+# Per-project hooks, run from the project directory when present and
+# executable: pre-compose (before any compose call, every run) and
+# post-compose (after `up -d`, config steps only).
+
+set -eu
+
+die() {
+    if [ -t 2 ]; then
+        printf '\n\033[31m✗\033[0m %s\n' "$*" >&2
+    else
+        printf '\n✗ %s\n' "$*" >&2
+    fi
+    exit 1
+}
+
+warn() {
+    printf 'update: warning: %s\n' "$*" >&2
+}
+
+success() {
+    if [ -t 1 ]; then
+        printf '\n\033[32m✓\033[0m %s\n' "$*"
+    else
+        printf '\n✓ %s\n' "$*"
+    fi
+}
+
+info() {
+    if [ -t 1 ]; then
+        printf '\n\033[32m→\033[0m %s\n' "$*"
+    else
+        printf '\n→ %s\n' "$*"
+    fi
+}
+
+is_root() {
+    [ "$(id -u)" -eq 0 ]
+}
+
+# Root (the timer) runs commands directly; anyone else goes through sudo.
+as_root() {
+    if is_root; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+# The last assignment of $1 in .env, trimmed and without surrounding quotes.
+env_value() {
+    [ -f "${ENV_FILE}" ] || return 0
+    grep -E "^[[:space:]]*$1[[:space:]]*=" "${ENV_FILE}" | tail -n 1 | cut -d= -f2- \
+        | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"
+}
+
+# Prints the minute (00-59) monitoring-update.timer fires at: UPDATE_MINUTE,
+# else the minute field of the host's old WATCHTOWER_SCHEDULE (a 6-field cron
+# with seconds, "0 17 * * * *", or a 5-field one, "17 * * * *"), so a host can
+# keep its old slot without an .env edit; else DEFAULT_UPDATE_MINUTE.
+update_minute() {
+    minute="$(env_value UPDATE_MINUTE)"
+    source_name="UPDATE_MINUTE"
+
+    if [ -z "${minute}" ]; then
+        schedule="$(env_value WATCHTOWER_SCHEDULE)"
+        source_name="WATCHTOWER_SCHEDULE"
+
+        # The fields hold '*', which must not glob.
+        set -f
+        # shellcheck disable=SC2086 # intentional word splitting into the cron fields
+        set -- ${schedule}
+        set +f
+
+        case "$#" in
+            6) minute="$2" ;;
+            5) minute="$1" ;;
+            0) minute="" ;;
+            *) die "WATCHTOWER_SCHEDULE in ${ENV_FILE} is not a 5 or 6 field cron expression - set UPDATE_MINUTE" ;;
+        esac
+    fi
+
+    if [ -z "${minute}" ]; then
+        minute="${DEFAULT_UPDATE_MINUTE}"
+        source_name="the default"
+    fi
+
+    case "${minute}" in
+        [0-9]) minute="0${minute}" ;;
+        [0-5][0-9]) ;;
+        *) die "The update minute from ${source_name} is '${minute}', not a single minute 0-59 - set UPDATE_MINUTE in ${ENV_FILE}" ;;
+    esac
+
+    printf '%s\n' "${minute}"
+}
+
+# Runs git in the checkout. As root, git runs as the checkout's owner, so a
+# scheduled pull neither trips git's safe.directory ownership check nor leaves
+# root-owned files in .git that a later pull by that user could not replace.
+repo_git() {
+    if is_root && [ "${REPO_OWNER}" != "root" ]; then
+        command -v runuser > /dev/null 2>&1 || die "runuser is required to run git as ${REPO_OWNER}"
+        owner_home="$(getent passwd "${REPO_OWNER}" | cut -d: -f6)"
+        [ -n "${owner_home}" ] || die "Could not find the home directory of ${REPO_OWNER}"
+        runuser -u "${REPO_OWNER}" -- env HOME="${owner_home}" git -C "${BASEDIR}" "$@"
+    else
+        git -C "${BASEDIR}" "$@"
+    fi
+}
+
+# Installs a unit file when it differs from the installed one. Prints its name
+# when it changed.
+install_unit() {
+    source_file="$1"
+    unit="$2"
+    target="${SYSTEMD_DIR}/${unit}"
+
+    if [ -f "${target}" ] && cmp -s "${source_file}" "${target}"; then
+        return
+    fi
+
+    as_root install -m 644 "${source_file}" "${target}" || die "Failed to install ${target}"
+    printf '%s\n' "${unit}"
+}
+
+ensure_update_timer() {
+    minute="$(update_minute)"
+
+    as_root ln -sfn "${SELF}" "${UPDATE_LINK}" || die "Failed to link ${UPDATE_LINK}"
+
+    timer_tmp="$(mktemp "${TMPDIR:-/tmp}/monitoring-update.timer.XXXXXX")" || die "Failed to create a temporary file"
+    trap 'rm -f "${timer_tmp}"' EXIT HUP INT TERM
+    sed -e "s|@UPDATE_MINUTE@|${minute}|g" "${BASEDIR}/systemd/monitoring-update.timer" > "${timer_tmp}" \
+        || die "Failed to render monitoring-update.timer"
+
+    changed="$(install_unit "${BASEDIR}/systemd/monitoring-update.service" monitoring-update.service)"
+    changed="${changed}$(install_unit "${timer_tmp}" monitoring-update.timer)"
+
+    rm -f "${timer_tmp}"
+    trap - EXIT HUP INT TERM
+
+    if [ -n "${changed}" ]; then
+        info "Installing monitoring-update.timer (hourly at minute ${minute})..."
+        as_root systemctl daemon-reload || die "Failed to reload systemd"
+        as_root systemctl enable monitoring-update.timer > /dev/null 2>&1 || die "Failed to enable monitoring-update.timer"
+        # Restarting the timer leaves a running monitoring-update.service alone.
+        as_root systemctl restart monitoring-update.timer || die "Failed to start monitoring-update.timer"
+        return
+    fi
+
+    as_root systemctl is-enabled --quiet monitoring-update.timer \
+        || as_root systemctl enable monitoring-update.timer > /dev/null 2>&1 || die "Failed to enable monitoring-update.timer"
+    as_root systemctl is-active --quiet monitoring-update.timer \
+        || as_root systemctl start monitoring-update.timer || die "Failed to start monitoring-update.timer"
+}
+
+# Runs a project's hook ($2) from the project directory ($1) when present.
+run_hook() {
+    if [ -x "$1/$2" ]; then
+        info "Running ${1#"${BASEDIR}"/}/$2..."
+        (cd "$1" && "./$2") || die "${1#"${BASEDIR}"/}/$2 failed"
+    fi
+}
+
+# Pulls and starts one compose project ($1, its directory).
+update_project() {
+    project_dir="$1"
+    name="${project_dir#"${BASEDIR}"/}"
+
+    run_hook "${project_dir}" pre-compose
+
+    info "Pulling images for ${name}..."
+    (cd "${project_dir}" && as_root docker compose pull --quiet) || die "Failed to pull the images for ${name}"
+    info "Starting ${name}..."
+    (cd "${project_dir}" && as_root docker compose up -d --remove-orphans) || die "Failed to start ${name}"
+
+    [ "${APPLY_CONFIG}" = "true" ] || return 0
+
+    run_hook "${project_dir}" post-compose
+
+    if [ -x "${project_dir}/firewall/configure" ]; then
+        # Ingress/egress lockdown (nftables tables); observation mode unless
+        # MONITORING_FIREWALL_ENFORCE=true in .env. See README.md, "Firewall".
+        # configure records the applied commit with `git rev-parse` as root,
+        # which git refuses in a checkout root does not own unless it is a
+        # safe.directory (sudo passes SUDO_UID, which git accepts; the timer
+        # does not).
+        info "Configuring the firewall for ${name}..."
+        as_root env GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="${BASEDIR}" \
+            "${project_dir}/firewall/configure" || die "Failed to configure the firewall for ${name}"
+    fi
+}
+
+SELF="$(readlink -f "$0")"
+BASEDIR="$(dirname "${SELF}")"
+# UPDATE_MINUTE lives in the server stack's .env, with its other settings.
+ENV_FILE="${BASEDIR}/server/victoriaMetrics/.env"
+# Keep in sync with systemd/monitoring-update.service.
+LOCK_FILE="/run/monitoring-update.lock"
+UPDATE_LINK="/usr/local/sbin/monitoring-update"
+SYSTEMD_DIR="/etc/systemd/system"
+EGRESS="/usr/local/bin/monitoring-egress"
+DEFAULT_UPDATE_MINUTE="12"
+# The commit whose config steps the last successful run applied.
+APPLIED_HEAD_FILE="/var/lib/credfeto-monitoring/update-applied-head"
+
+# --- Print the timer's minute and stop (no lock, no changes): used to check
+# the minute derivation.
+if [ "${1:-}" = "--print-minute" ]; then
+    update_minute
+    exit 0
+fi
+
+# --- One run at a time. monitoring-update.service takes the lock itself and
+# sets MONITORING_UPDATE_LOCKED; a manual run takes it here and runs this
+# script again under it.
+if [ "${MONITORING_UPDATE_LOCKED:-}" != "1" ]; then
+    command -v flock > /dev/null 2>&1 || die "flock is required"
+
+    if ! is_root; then
+        # Only root can create files in /run; anyone can lock an existing one.
+        command -v sudo > /dev/null 2>&1 || die "sudo is required"
+        sudo touch "${LOCK_FILE}" || die "Failed to create ${LOCK_FILE}"
+    fi
+
+    lock_status=0
+    MONITORING_UPDATE_LOCKED=1 flock -n -E 75 "${LOCK_FILE}" "${SELF}" "$@" || lock_status=$?
+    [ "${lock_status}" -ne 75 ] || die "Another update is already running (${LOCK_FILE} is locked)"
+    exit "${lock_status}"
+fi
+
+cd "${BASEDIR}" || die "Could not change to ${BASEDIR}"
+
+command -v git > /dev/null 2>&1 || die "git is required"
+command -v docker > /dev/null 2>&1 || die "docker is required"
+is_root || command -v sudo > /dev/null 2>&1 || die "sudo is required"
+
+REPO_OWNER="$(stat -c %U "${BASEDIR}/.git")" || die "Could not find the owner of ${BASEDIR}/.git"
+
+# Fail before pulling anything if the timer's minute is invalid.
+update_minute > /dev/null
+
+# --- Pull the checkout; a run that changed it re-runs itself once, so the
+# rest of the run is the new script.
+if [ "${MONITORING_UPDATE_PULLED:-}" != "1" ]; then
+    # Refresh the egress table first, as firewall/sync does: the pull needs
+    # github.com, whose addresses rotate. A failed refresh is only a warning;
+    # the pull reports the real outcome.
+    if [ -x "${EGRESS}" ]; then
+        as_root "${EGRESS}" || warn "egress refresh failed"
+    fi
+
+    before="$(repo_git rev-parse HEAD)" || die "Failed to read the current commit"
+    info "Updating repository..."
+    repo_git pull --ff-only --quiet || die "Failed to pull latest changes"
+    after="$(repo_git rev-parse HEAD)" || die "Failed to read the current commit"
+
+    if [ "${before}" != "${after}" ]; then
+        info "Repo updated from ${before} to ${after}; re-running the new ./update"
+        exec env MONITORING_UPDATE_PULLED=1 MONITORING_UPDATE_CHANGED=1 "${SELF}" "$@"
+    fi
+fi
+
+# --- Config steps run on a manual run or when the repo changed; a scheduled
+# run with no new commits only pulls images and recreates what changed. "New"
+# is against the commit the last successful run applied, not only this run's
+# pull: monitoring-firewall-sync.timer pulls the same checkout, so its pull
+# can bring the commits in before this one runs.
+HEAD_COMMIT="$(repo_git rev-parse HEAD)" || die "Failed to read the current commit"
+APPLIED_COMMIT="$(cat "${APPLIED_HEAD_FILE}" 2> /dev/null || true)"
+APPLY_CONFIG="false"
+if [ "${MONITORING_UPDATE_CHANGED:-}" = "1" ] || [ "${MONITORING_UPDATE_TRIGGER:-manual}" != "timer" ] \
+    || [ "${HEAD_COMMIT}" != "${APPLIED_COMMIT}" ]; then
+    APPLY_CONFIG="true"
+fi
+
+found="false"
+for compose_file in "${BASEDIR}"/server/*/docker-compose.yml; do
+    [ -f "${compose_file}" ] || continue
+    found="true"
+    update_project "$(dirname "${compose_file}")"
+done
+[ "${found}" = "true" ] || die "No compose project found under ${BASEDIR}/server"
+
+# Watchtower removed replaced images itself; nothing else does now.
+info "Removing dangling images..."
+as_root docker image prune -f > /dev/null || die "Failed to prune images"
+
+ensure_update_timer
+
+if [ "${APPLY_CONFIG}" = "true" ]; then
+    as_root install -d -m 755 "$(dirname "${APPLIED_HEAD_FILE}")" || die "Failed to create $(dirname "${APPLIED_HEAD_FILE}")"
+    printf '%s\n' "${HEAD_COMMIT}" | as_root tee "${APPLIED_HEAD_FILE}" > /dev/null || die "Failed to record the applied commit"
+fi
+
+success "Update complete."

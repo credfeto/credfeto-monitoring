@@ -1,0 +1,44 @@
+#!/bin/sh
+
+# Run by the repo-root ../../update from this directory after
+# `docker compose up -d`, on a manual run or when the pull brought new commits
+# (not on a timer run with nothing new, so that recreates nothing).
+
+set -eu
+
+info() {
+    if [ -t 1 ]; then
+        printf '\n\033[32m→\033[0m %s\n' "$*"
+    else
+        printf '\n→ %s\n' "$*"
+    fi
+}
+
+# Root (the timer) runs commands directly; anyone else goes through sudo.
+as_root() {
+    if [ "$(id -u)" -eq 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
+
+cd "$(dirname "$0")"
+
+# alertmanager.yml is a single-file bind mount: git pull replaces the file,
+# so the running container keeps the old inode and a reload or a plain
+# `up -d` keeps the stale config. Recreate it so config changes apply.
+info "Recreating alertmanager to pick up its config file..."
+as_root docker compose up -d --force-recreate --no-deps alertmanager
+# vmauth/funfair.yml is a single-file bind mount too, and vmauth only reads
+# it at start-up: recreate it so a changed host filter applies straight away.
+info "Recreating vmauth-funfair to pick up its config file..."
+as_root docker compose up -d --force-recreate --no-deps vmauth-funfair
+# telegraf-snmp/snmp.conf is a single-file bind mount as well, and Telegraf
+# only reads it at start-up: recreate it so polling changes apply.
+info "Recreating telegraf-snmp to pick up its config file..."
+as_root docker compose up -d --force-recreate --no-deps telegraf-snmp
+# vmalert only reads its rule files at start-up or on SIGHUP, so rule
+# changes pulled above would otherwise wait for the next container restart.
+info "Reloading vmalert rules..."
+as_root docker compose kill -s SIGHUP vmalert

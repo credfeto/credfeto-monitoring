@@ -7,19 +7,6 @@ x-hardened: &hardened
   read_only: true
 
 services:
-  # Keeps the :latest images (the MCP servers) up to date. Pinned images are
-  # left alone: Watchtower only pulls a newer image for the same tag.
-  watchtower:
-    image: nickfedor/watchtower:latest
-    container_name: watchtower
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    restart: always
-    environment:
-      WATCHTOWER_NOTIFICATIONS_HOSTNAME: monitoring
-      WATCHTOWER_CLEANUP: "true"
-      WATCHTOWER_SCHEDULE: "${WATCHTOWER_SCHEDULE:-0 17 * * * *}"
-
   victoriametrics:
     image: victoriametrics/victoria-metrics:v1.111.0
     container_name: victoriametrics

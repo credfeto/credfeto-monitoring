@@ -1,0 +1,13 @@
+[Unit]
+Description=Hourly update of the monitoring host (./update)
+
+[Timer]
+# @UPDATE_MINUTE@ is replaced by ./update: UPDATE_MINUTE from
+# server/victoriaMetrics/.env, else the minute of an old WATCHTOWER_SCHEDULE,
+# else 12.
+OnCalendar=*-*-* *:@UPDATE_MINUTE@:00
+Persistent=false
+RandomizedDelaySec=0
+
+[Install]
+WantedBy=timers.target
