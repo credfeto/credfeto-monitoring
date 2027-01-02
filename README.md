@@ -41,7 +41,7 @@ Each run:
 4. Removes dangling images (`docker image prune -f`).
 5. Exits non-zero on any failure, so a failed run shows in `systemctl --failed`.
 
-A manual `./update` and the timer both hold `/run/monitoring-update.lock`, so they never overlap: a manual run while the timer's run is active stops with an error, and a timer run while a manual one is active is skipped (exit 75, counted as success). A run is stopped after 30 minutes. As root, `update` runs git as the checkout's owner, so the scheduled pull leaves no root-owned files in the checkout.
+A manual `./update`, the timer and `monitoring-firewall-sync` all hold `/run/monitoring-update.lock`, so no two of them pull the checkout at once: a manual run while another holds the lock stops with an error, a timer run waits up to 2 minutes for it and is then skipped (exit 75, counted as success), and a firewall sync that finds it held skips that run. A run is stopped after 30 minutes. As root, `update` runs git as the checkout's owner, so the scheduled pull leaves no root-owned files in the checkout.
 
 `UPDATE_MINUTE` in `server/victoriaMetrics/.env` sets the minute past each hour (`0`-`59`, default `12`). When it is unset, the minute field of an old `WATCHTOWER_SCHEDULE` still in `.env` is used (`0 17 * * * *` or `17 * * * *` gives `17`). A value that is not a single minute (such as `*/5`), or a `WATCHTOWER_SCHEDULE` that is not a 5 or 6 field cron, makes `./update` fail. After changing `UPDATE_MINUTE`, run `./update` to apply it. To update by hand and check the timer:
 
