@@ -214,7 +214,8 @@ SELF="$(readlink -f "$0")"
 BASEDIR="$(dirname "${SELF}")"
 # UPDATE_MINUTE lives in the server stack's .env, with its other settings.
 ENV_FILE="${BASEDIR}/server/victoriaMetrics/.env"
-# Keep in sync with systemd/monitoring-update.service.
+# Keep in sync with systemd/monitoring-update.service and
+# server/victoriaMetrics/firewall/sync.
 LOCK_FILE="/run/monitoring-update.lock"
 UPDATE_LINK="/usr/local/sbin/monitoring-update"
 SYSTEMD_DIR="/etc/systemd/system"
